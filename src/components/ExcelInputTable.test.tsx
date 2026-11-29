@@ -1377,6 +1377,7 @@ describe('ExcelInputTable empty activity row UX', () => {
       ),
     ).toBeInTheDocument();
 
+    await userEvent.click(await screen.findByRole('button', { name: /Expand rows needing attention/i }));
     const row = await getActivityRow(1);
     const bulkProvinceSelect = screen.getByRole('combobox', {
       name: /Province to apply to selected electricity records/i,
@@ -1973,6 +1974,7 @@ describe('ExcelInputTable empty activity row UX', () => {
     );
 
     await userEvent.upload(document.querySelector('input[type="file"]') as HTMLInputElement, file);
+    await userEvent.click(await screen.findByRole('button', { name: /Row 1 · Electricity/i }));
     const row = await screen.findByRole('group', { name: 'Activity row 1' });
     await userEvent.click(within(row).getByRole('button', { name: /Save row 1/i }));
 
@@ -2015,6 +2017,7 @@ describe('ExcelInputTable empty activity row UX', () => {
       target: { files: [file] },
     });
 
+    await userEvent.click(await screen.findByRole('button', { name: 'Expand all' }));
     const rowA = await screen.findByRole('group', { name: 'Activity row 1' });
     const rowB = await screen.findByRole('group', { name: 'Activity row 2' });
     expect(screen.getAllByRole('group', { name: /Activity row/i })).toHaveLength(2);
@@ -2032,6 +2035,47 @@ describe('ExcelInputTable empty activity row UX', () => {
     expect(within(rowA).queryByText('No applicable factor')).not.toBeInTheDocument();
     expect(within(rowB).queryByText('No applicable factor')).not.toBeInTheDocument();
     expect(saveSpreadsheetReviewRows).not.toHaveBeenCalled();
+  });
+
+  it('summarizes collapsed rows, exposes issues, and preserves edits through keyboard and bulk toggles', async () => {
+    renderTable('spreadsheet');
+    const user = userEvent.setup();
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
+      ['Date', 'Activity Type', 'Quantity', 'Unit', 'Country', 'Province'],
+      ['2026-03-01', 'Electricity', 980, 'kWh', 'Canada', 'Alberta'],
+      ['2026-03-02', 'Electricity', 760, 'kWh', 'Canada', ''],
+    ]), 'March');
+    const file = new File([XLSX.write(workbook, { bookType: 'xlsx', type: 'array' })], 'review.xlsx');
+    await user.upload(document.querySelector('input[type="file"]') as HTMLInputElement, file);
+
+    const first = await screen.findByRole('button', { name: /Row 1 · Electricity/i });
+    const second = screen.getByRole('button', { name: /Row 2 · Electricity/i });
+    expect(first).toHaveTextContent(/980 kWh.*2026-03-01.*Calculated/);
+    expect(second).toHaveTextContent(/760 kWh.*2026-03-02.*Province needed/);
+    expect(first).toHaveAttribute('aria-expanded', 'false');
+    expect(second).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('group', { name: /Activity row/i })).not.toBeInTheDocument();
+    expect(within(second.closest('article')!).getByRole('list')).toHaveTextContent(/province/i);
+
+    await user.click(screen.getByRole('button', { name: 'Expand rows needing attention' }));
+    expect(second).toHaveAttribute('aria-expanded', 'true');
+    expect(first).toHaveAttribute('aria-expanded', 'false');
+
+    first.focus();
+    await user.keyboard('{Enter}');
+    expect(first).toHaveAttribute('aria-expanded', 'true');
+    const quantity = within(await getActivityRow(1)).getByPlaceholderText('Quantity');
+    await user.clear(quantity);
+    await user.type(quantity, '1000');
+    await user.click(screen.getByRole('button', { name: 'Collapse all' }));
+    expect(first).toHaveTextContent('1000 kWh');
+    expect(first).toHaveAttribute('aria-expanded', 'false');
+    expect(second).toHaveAttribute('aria-expanded', 'false');
+    await user.click(screen.getByRole('button', { name: 'Expand all' }));
+    expect(within(await getActivityRow(1)).getByPlaceholderText('Quantity')).toHaveValue(1000);
+    expect(second).toHaveAttribute('aria-expanded', 'true');
+    expect(createActivityData).not.toHaveBeenCalled();
   });
 
   it('ignores stale spreadsheet file parses after a newer file is selected', async () => {
@@ -2052,6 +2096,7 @@ describe('ExcelInputTable empty activity row UX', () => {
 
     fireEvent.change(input, { target: { files: [fastFile] } });
     expect(onSourceChange).toHaveBeenCalledTimes(2);
+    await userEvent.click(await screen.findByRole('button', { name: /Row 1 · Electricity/i }));
     const currentRow = await screen.findByRole('group', { name: 'Activity row 1' });
     expect(within(currentRow).getByDisplayValue('FILE-B-ROW')).toBeInTheDocument();
 
@@ -2078,6 +2123,7 @@ describe('ExcelInputTable empty activity row UX', () => {
     );
 
     await userEvent.upload(document.querySelector('input[type="file"]') as HTMLInputElement, file);
+    await userEvent.click(await screen.findByRole('button', { name: /Row 1 · .*Ignored/i }));
     const row = await screen.findByRole('group', { name: 'Activity row 1' });
 
     expect(within(row).getByText('Ignored')).toBeInTheDocument();

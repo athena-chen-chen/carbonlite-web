@@ -8,7 +8,7 @@ import {
   type SpreadsheetReviewRowStatus,
 } from '../services/spreadsheetReviewRows';
 import type { ReactNode } from 'react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { getAllConversionFactors } from '../services/conversionFactors';
 import {
   activityTypes,
@@ -358,6 +358,17 @@ export function ExcelInputTable({
   const toast = useToast();
   const { showError } = useAppDialog();
   const [rows, setRows] = useState<Row[]>([]);
+  const [expandedRowIds, setExpandedRowIds] = useState<Set<string>>(() => new Set());
+  const reviewId = useId();
+
+  function toggleSpreadsheetRow(rowId: string) {
+    setExpandedRowIds((current) => {
+      const next = new Set(current);
+      if (next.has(rowId)) next.delete(rowId);
+      else next.add(rowId);
+      return next;
+    });
+  }
   const [isDragging, setIsDragging] = useState(false);
   const dragDepthRef = useRef(0);
   const importSessionRef = useRef(0);
@@ -1129,6 +1140,12 @@ function validateRow(row: Row) {
   if (!hasValidAirTravelMetadata && !row.unit) errors.push('Missing unit');
 
   return errors;
+}
+
+function getCollapsedReviewIssues(row: Row): string[] {
+  if (isNonActivitySpreadsheetRow(row)) return [];
+  const issues = row.status === 'saved' ? [] : getSpreadsheetReviewIssues(row).map(({ message }) => message);
+  return [...new Set([...(row.errors ?? []), ...issues])];
 }
 
 function getPrimaryValidationMessage(errors: string[]) {
@@ -2280,7 +2297,7 @@ function clearSavedRowsFromForm() {
 }
 
 function handleQuickEntryKeyDown(event: React.KeyboardEvent<HTMLTableElement>) {
-  if (event.key === 'Enter') {
+  if (event.key === 'Enter' && !(event.target instanceof HTMLButtonElement)) {
     event.preventDefault();
   }
 }
@@ -2947,8 +2964,24 @@ const importedMissingElectricityProvinceCount = importedReviewRows.filter(
       </>
     ) : (
       <div style={draftRecordListStyle}>
-        {rows.map((row, index) => (
-          <ManualEntryForm
+        {isSpreadsheetMode ? (
+          <div aria-label="Spreadsheet review controls" role="group" style={spreadsheetReviewControlsStyle}>
+            <button type="button" style={secondaryButtonStyle} onClick={() => setExpandedRowIds(new Set(rows.map((row) => row.id)))}>
+              Expand all
+            </button>
+            <button type="button" style={secondaryButtonStyle} onClick={() => setExpandedRowIds(new Set())}>
+              Collapse all
+            </button>
+            <button type="button" style={secondaryButtonStyle} onClick={() => {
+              const attentionIds = rows.filter((row) => getCollapsedReviewIssues(row).length).map((row) => row.id);
+              setExpandedRowIds((current) => new Set([...current, ...attentionIds]));
+            }}>
+              Expand rows needing attention
+            </button>
+          </div>
+        ) : null}
+        {rows.map((row, index) => {
+          const form = <ManualEntryForm
             key={row.id}
             values={row}
             rowNumber={index + 1}
@@ -3077,8 +3110,40 @@ const importedMissingElectricityProvinceCount = importedReviewRows.filter(
                 </>
               ) : null
             }
-          />
-        ))}
+          />;
+
+          if (!isSpreadsheetMode) return form;
+
+          const expanded = expandedRowIds.has(row.id);
+          const panelId = `${reviewId}-${row.id}`;
+          const summary = isNonActivitySpreadsheetRow(row) ? 'Ignored' : getRowStatusSummary(row).badge;
+          const status = row.status === 'saving' ? 'Saving…' : row.status === 'saved' ? getSavedReviewLabel(row) : summary;
+          const issues = getCollapsedReviewIssues(row);
+
+          return (
+            <article key={row.id} style={spreadsheetReviewCardStyle}>
+              <button
+                type="button"
+                aria-expanded={expanded}
+                aria-controls={panelId}
+                onClick={() => toggleSpreadsheetRow(row.id)}
+                style={spreadsheetReviewToggleStyle}
+              >
+                <span aria-hidden="true">{expanded ? '▾' : '▸'}</span>
+                <strong>Row {index + 1} · {row.activityType ? getActivityTypeLabel(row.activityType) : 'Activity type missing'}</strong>
+                <span>{row.quantity ? `${row.quantity} ${row.unit}` : 'Quantity missing'}</span>
+                <span>{row.recordDate || 'Date missing'}</span>
+                <StatusBadge status={row.calculationStatus ?? row.status} label={status} />
+              </button>
+              {issues.length ? (
+                <ul style={spreadsheetReviewIssuesStyle}>
+                  {issues.map((issue) => <li key={issue}>{issue}</li>)}
+                </ul>
+              ) : null}
+              <div id={panelId} hidden={!expanded}>{form}</div>
+            </article>
+          );
+        })}
       </div>
     )}
   </div>
@@ -3158,6 +3223,43 @@ const manualEntryFormTitleStyle: React.CSSProperties = {
   color: '#334155',
   fontSize: 13,
   lineHeight: 1.4,
+};
+
+const spreadsheetReviewControlsStyle: React.CSSProperties = {
+  display: 'flex',
+  flexWrap: 'wrap',
+  gap: 8,
+};
+
+const spreadsheetReviewCardStyle: React.CSSProperties = {
+  border: '1px solid #e2e8f0',
+  borderRadius: 12,
+  background: '#fff',
+  minWidth: 0,
+};
+
+const spreadsheetReviewToggleStyle: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  flexWrap: 'wrap',
+  gap: '8px 12px',
+  width: '100%',
+  padding: '12px 16px',
+  background: '#f8fafc',
+  color: '#0f172a',
+  border: 0,
+  borderRadius: 12,
+  textAlign: 'left',
+  cursor: 'pointer',
+  overflowWrap: 'anywhere',
+};
+
+const spreadsheetReviewIssuesStyle: React.CSSProperties = {
+  margin: '0 16px 12px',
+  paddingInlineStart: 20,
+  color: '#9f1239',
+  fontSize: 13,
+  overflowWrap: 'anywhere',
 };
 
 const draftRecordListStyle: React.CSSProperties = {
