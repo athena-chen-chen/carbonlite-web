@@ -31,6 +31,7 @@ export function InputMethodTabs({
       ].map((method) => (
         <button
           key={method.key}
+          id={`input-method-${method.key}`}
           type="button"
           role="tab"
           aria-selected={activeMethod === method.key}

@@ -8,8 +8,9 @@ export type OrganizationAiStatus = {
   effectiveAt: string | null;
   expiresAt: string | null;
   withdrawnAt: string | null;
+  authorizedDataMode?: 'SYNTHETIC_TEST_ONLY' | 'REAL_CUSTOMER_DATA';
 };
 
 export function getOrganizationAiStatus() {
-  return apiFetch<OrganizationAiStatus>('/ai-authorization/status');
+  return apiFetch<OrganizationAiStatus>('/ai-authorization/status', { cache: 'no-store' });
 }

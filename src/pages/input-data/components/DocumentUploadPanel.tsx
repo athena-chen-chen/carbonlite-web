@@ -9,6 +9,7 @@ import {
   uploadWorkflowNumberStyle,
   uploadActionStackStyle,
   primaryButtonStyle,
+  secondaryButtonStyle,
 } from '../../UploadPage.styles';
 
 type DocumentUploadPanelProps = {
@@ -21,6 +22,8 @@ type DocumentUploadPanelProps = {
   automaticExtractionEnabled: boolean;
   fileInputRef: Ref<HTMLInputElement>;
   uploadDisabledReason?: string;
+  extractionDisabledReason?: string;
+  onUploadOnly: () => void | Promise<void>;
   onChooseFiles: () => void;
   onFileChange: (event: ChangeEvent<HTMLInputElement>) => void;
   onDragEnter: (event: DragEvent<HTMLDivElement>) => void;
@@ -40,6 +43,8 @@ export function DocumentUploadPanel({
   automaticExtractionEnabled,
   fileInputRef,
   uploadDisabledReason,
+  extractionDisabledReason,
+  onUploadOnly,
   onChooseFiles,
   onFileChange,
   onDragEnter,
@@ -126,27 +131,22 @@ export function DocumentUploadPanel({
           <button
             type="button"
             onClick={onUploadAndExtract}
-            disabled={isProcessing || selectedFiles.length === 0 || !canUploadData}
-            style={primaryButtonStyle(isProcessing || selectedFiles.length === 0 || !canUploadData)}
-            title={
-              !canUploadData
-                ? uploadDisabledReason
-                : selectedFiles.length === 0
-                ? automaticExtractionEnabled
-                  ? 'Select a document before extracting data.'
-                  : 'Select a document before uploading.'
-                : automaticExtractionEnabled
-                  ? 'Upload the selected document and extract activity data.'
-                  : 'Upload the selected document without AI extraction.'
-            }
+            disabled={isProcessing || selectedFiles.length === 0 || !canUploadData || !automaticExtractionEnabled}
+            style={primaryButtonStyle(isProcessing || selectedFiles.length === 0 || !canUploadData || !automaticExtractionEnabled)}
+            title={!canUploadData ? uploadDisabledReason : extractionDisabledReason}
+            aria-describedby={!automaticExtractionEnabled ? 'document-ai-availability' : undefined}
           >
-            {uploadExtractInProgress
-              ? automaticExtractionEnabled
-                ? 'Extracting...'
-                : 'Uploading...'
-              : automaticExtractionEnabled
-                ? 'Extract data'
-                : 'Upload document'}
+            {uploadExtractInProgress && automaticExtractionEnabled ? 'Extracting...' : 'Extract data'}
+          </button>
+          <button
+            type="button"
+            onClick={onUploadOnly}
+            disabled={isProcessing || selectedFiles.length === 0 || !canUploadData}
+            style={automaticExtractionEnabled
+              ? { ...secondaryButtonStyle, opacity: isProcessing || selectedFiles.length === 0 || !canUploadData ? 0.5 : 1 }
+              : primaryButtonStyle(isProcessing || selectedFiles.length === 0 || !canUploadData)}
+          >
+            Upload document
           </button>
         </div>
       </div>

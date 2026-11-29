@@ -1,9 +1,10 @@
 import { type DetectedSourceItem } from '../../services/documentExtraction';
 import { type ActivityDataInput } from '../../services/activityData';
+import type { DocumentItem as ApiDocumentItem } from '../../services/documents';
 import type { HotelActivityBasis } from '../../utils/hotelActivityBasis';
 import type { AirTravelActivityMetadataV1 } from '../../utils/airTravelActivity';
 
-export type DocumentItem = {
+export type DocumentItem = Pick<ApiDocumentItem, 'ingestionDataMode'> & {
   id: string;
   fileName: string;
   fileUrl: string;

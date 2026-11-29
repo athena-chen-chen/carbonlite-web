@@ -10,7 +10,7 @@ import {
   getCurrentUser,
   getOrganizationId,
 } from './auth';
-import { ingestionDataModeHeader } from './ingestionDataMode';
+import { ingestionDataModeHeader, type IngestionDataMode } from './ingestionDataMode';
 
 export type UploadDocumentInput = {
   file: File;
@@ -30,6 +30,7 @@ export type DocumentItem = {
   updatedAt: string;
   fileHash?: string | null;
   importedAt?: string | null;
+  ingestionDataMode?: IngestionDataMode;
   importBatchId?: string | null;
   sourceRowCount?: number | null;
   extractedRowCount?: number | null;
