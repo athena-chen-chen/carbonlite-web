@@ -1,3 +1,4 @@
+import userEvent from '@testing-library/user-event';
 import { render, screen, within } from '@testing-library/react';
 import { getCustomerMethodologyFactors } from '../services/conversionFactors';
 import { CustomerMethodologyFactorsPage } from './CustomerMethodologyFactorsPage';
@@ -100,14 +101,48 @@ describe('CustomerMethodologyFactorsPage', () => {
     expect(screen.getByText('Air travel — Long haul — EPA 2025')).toBeInTheDocument();
     expect(screen.getByText('Natural gas combustion — Alberta 2026 — GJ')).toBeInTheDocument();
     expect(screen.getByText('Natural gas combustion — Alberta 2026 — m3')).toBeInTheDocument();
-    expect(screen.getByText('Scope 2 — Location-based')).toBeInTheDocument();
+    expect(screen.getByText('Scope 2 — Location-based')).not.toBeVisible();
     expect(screen.getAllByText('Approved')).toHaveLength(approvedFactors.length);
 
-    const table = screen.getByRole('table');
+    const catalog = screen.getByRole('list', { name: 'Approved emission factors' });
     for (const internalLabel of ['Factor ID', 'FactorVersion ID', 'Verification status', 'Confidence level']) {
-      expect(within(table).queryByText(internalLabel)).not.toBeInTheDocument();
+      expect(within(catalog).queryByText(internalLabel)).not.toBeInTheDocument();
     }
-    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(catalog.querySelectorAll('button[aria-expanded=false]')).toHaveLength(approvedFactors.length);
     expect(screen.queryByText(/reference \/ legacy/i)).not.toBeInTheDocument();
+  });
+
+  it('keeps complete factor summaries visible and opens details individually or in bulk', async () => {
+    vi.mocked(getCustomerMethodologyFactors).mockResolvedValue({
+      items: approvedFactors,
+      total: approvedFactors.length,
+    });
+    const user = userEvent.setup();
+    render(<CustomerMethodologyFactorsPage />);
+
+    const electricity = await screen.findByRole('button', {
+      name: /Electricity — Alberta 2026 Alberta, Canada · 2026 0.47 kgCO2e\/kWh Approved/,
+    });
+    const accounting = screen.getByText('Scope 2 — Location-based');
+    expect(electricity).toHaveAttribute('aria-expanded', 'false');
+    expect(accounting).not.toBeVisible();
+    expect(document.getElementById(electricity.getAttribute('aria-controls')!)).toHaveAttribute('hidden');
+
+    electricity.focus();
+    await user.keyboard('{Enter}');
+    expect(electricity).toHaveAttribute('aria-expanded', 'true');
+    expect(accounting).toBeVisible();
+    expect(screen.getByText('Location-based grid average.')).toBeVisible();
+    await user.keyboard(' ');
+    expect(electricity).toHaveAttribute('aria-expanded', 'false');
+    expect(accounting).not.toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Expand all' }));
+    const catalog = screen.getByRole('list', { name: 'Approved emission factors' });
+    expect(catalog.querySelectorAll('button[aria-expanded=true]')).toHaveLength(approvedFactors.length);
+    expect(screen.getAllByRole('link', { name: 'EPA — 2025 GHG Emission Factors Hub' })[0]).toHaveAttribute('href', 'https://www.epa.gov/');
+    await user.click(screen.getByRole('button', { name: 'Collapse all' }));
+    expect(catalog.querySelectorAll('button[aria-expanded=false]')).toHaveLength(approvedFactors.length);
+    expect(screen.queryByRole('link', { name: 'EPA — 2025 GHG Emission Factors Hub' })).not.toBeInTheDocument();
   });
 });

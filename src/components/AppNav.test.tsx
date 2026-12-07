@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from '../auth/AuthProvider';
@@ -87,7 +87,6 @@ describe('AppNav logout flow', () => {
     [
       'Input data',
       'Data records',
-      'Organization & boundary',
       'Calculation results',
       'Reports',
     ].forEach((label) => {
@@ -148,7 +147,7 @@ describe('AppNav logout flow', () => {
     expect(screen.queryByRole('link', { name: 'Input Review' })).not.toBeInTheDocument();
   });
 
-  it('promotes the five workflow pages and keeps supporting tools under Settings', async () => {
+  it('keeps the primary navigation compact and puts organization setup first in Settings', async () => {
     localStorage.setItem('accessToken', 'valid-token');
     localStorage.setItem(
       'currentUser',
@@ -167,19 +166,31 @@ describe('AppNav logout flow', () => {
       </MemoryRouter>,
     );
 
-    const workflowLabels = ['Organization & boundary', 'Input data', 'Data records', 'Calculation results', 'Reports'];
-    const links = screen.getAllByRole('link').map((link) => link.textContent);
-    expect(links.filter((label) => workflowLabels.includes(label ?? ''))).toEqual(workflowLabels);
-    expect(screen.queryByRole('link', { name: 'Emission factors' })).not.toBeInTheDocument();
-
-    const settingsButton = screen.getByRole('button', { name: /^Settings\s*▾?$/i });
-    await userEvent.click(settingsButton);
+    const nav = within(screen.getByRole('navigation'));
+    expect(nav.getAllByRole('link').map((link) => link.textContent)).toEqual([
+      'Home', 'Input data', 'Data records', 'Calculation results', 'Reports',
+    ]);
+    const settingsButton = nav.getByRole('button', { name: 'Settings' });
+    settingsButton.focus();
+    await userEvent.keyboard('{Enter}');
+    const menu = within(nav.getByRole('menu'));
+    expect(menu.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
+      'Organization & boundary', 'Data collection guide', 'Emission factors',
+    ]);
+    const organization = menu.getByRole('menuitem', { name: 'Organization & boundary' });
+    expect(organization).toHaveAttribute('href', '/organization-profile');
 
     expect(screen.getByRole('menuitem', { name: 'Data collection guide' })).toHaveAttribute(
       'href',
       '/data-collection-guide',
     );
     expect(screen.getByRole('menuitem', { name: 'Emission factors' })).toHaveAttribute('href', '/conversion-factors');
+
+    await userEvent.tab();
+    expect(organization).toHaveFocus();
+    await userEvent.keyboard('{Enter}');
+    expect(settingsButton).toHaveStyle({ background: '#111', color: '#fff' });
+    expect(settingsButton).toHaveAttribute('aria-expanded', 'false');
 
     expect(screen.queryByRole('button', { name: /^Admin\s*▾?$/i })).not.toBeInTheDocument();
   });

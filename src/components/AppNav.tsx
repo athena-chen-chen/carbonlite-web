@@ -14,7 +14,6 @@ import {
 
 const navItems = [
   { to: '/', label: 'Home' },
-  { to: '/organization-profile', label: 'Organization & boundary' },
   { to: INPUT_DATA_ROUTE, label: 'Input data', activePaths: [LEGACY_UPLOAD_ROUTE] },
   { to: DATA_RECORDS_ROUTE, label: 'Data records', activePaths: ['/activity-records', '/activity-data'] },
   { to: CALCULATION_REVIEW_ROUTE, label: 'Calculation results', activePaths: ['/calculation-review'] },
@@ -22,6 +21,7 @@ const navItems = [
 ] as const;
 
 const settingsNavItems = [
+  { to: '/organization-profile', label: 'Organization & boundary' },
   { to: '/data-collection-guide', label: 'Data collection guide' },
   { to: '/conversion-factors', label: 'Emission factors' },
 ] as const;
@@ -71,6 +71,7 @@ const workspaceStyle: React.CSSProperties = {
 };
 
 const navStyle: React.CSSProperties = {
+  position: 'relative',
   display: 'flex',
   gap: 6,
   flexWrap: 'wrap',
@@ -246,7 +247,7 @@ export function AppNav() {
                 </NavLink>
               ) : null}
               {isAuthenticated ? (
-                <div style={adminDropdownStyle}>
+                <div className="relative shrink-0 max-[480px]:static">
                   <button
                     ref={settingsMenuButtonRef}
                     type="button"

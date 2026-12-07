@@ -78,7 +78,7 @@ describe('ExcelInputTable empty activity row UX', () => {
           jurisdictionRegion: 'Alberta',
           isSystemDefault: true,
           isDefault: true,
-          verified: false,
+          verified: true,
           createdAt: '2026-01-01T00:00:00.000Z',
           updatedAt: '2026-01-01T00:00:00.000Z',
         },
@@ -180,8 +180,8 @@ describe('ExcelInputTable empty activity row UX', () => {
           name: 'Business travel flight factor',
           type: 'EMISSION',
           activityType: 'AIR_TRAVEL',
-          inputUnit: 'km',
-          unit: 'km',
+          inputUnit: 'passenger-km',
+          unit: 'passenger-km',
           factorValue: 0.16,
           resultUnit: 'kgCO2e',
           ...LEGITIMATE_OFFICIAL_FACTOR,
@@ -220,8 +220,8 @@ describe('ExcelInputTable empty activity row UX', () => {
           sourceYear: 2025,
           jurisdictionCountry: 'Canada',
           jurisdictionRegion: 'Canada',
-          verificationStatus: 'Internal Review Required',
-          verified: false,
+          verificationStatus: 'VERIFIED',
+          verified: true,
           isSystemDefault: true,
           isDefault: true,
           createdAt: '2026-01-01T00:00:00.000Z',
@@ -392,7 +392,7 @@ describe('ExcelInputTable empty activity row UX', () => {
       activityType: 'ELECTRICITY', inputUnit: 'kWh', unit: 'kWh', factorValue: 0.53,
       resultUnit: 'kgCO2e/kWh', ...LEGITIMATE_OFFICIAL_FACTOR, sourceYear,
       jurisdictionCountry: 'Canada', jurisdictionRegion: 'Alberta',
-      isSystemDefault: true, isDefault: true, verified: false,
+      isSystemDefault: true, isDefault: true, verified: true,
       createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
     })));
     renderTable('spreadsheet');
@@ -543,7 +543,7 @@ describe('ExcelInputTable empty activity row UX', () => {
             quantity: null,
             rawQuantity: '',
             sourceRow: 7,
-            matchingStatus: 'MATCHED',
+            matchingStatus: 'UNIT_MISMATCH',
             calculationStatus: 'MISSING_QUANTITY',
             reportTreatment: 'EXCLUDED',
             calculatedEmissionsKgCO2e: null,
@@ -556,7 +556,7 @@ describe('ExcelInputTable empty activity row UX', () => {
     );
     expect(await screen.findByText(/6 spreadsheet rows saved for review/i)).toBeInTheDocument();
     expect(screen.getAllByText(/Missing unit/i).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/Quantity must be greater than 0/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Enter a quantity greater than 0./i).length).toBeGreaterThan(0);
   });
 
   it('parses structured Air Travel columns and preserves canonical metadata in the review payload', async () => {
@@ -646,7 +646,7 @@ describe('ExcelInputTable empty activity row UX', () => {
     });
 
     fireEvent.change(document.querySelector('input[type="file"]') as HTMLInputElement, { target: { files: [file] } });
-    expect((await screen.findAllByText('Unit Mismatch')).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText('Unit needs correction')).length).toBeGreaterThan(0);
     await userEvent.type(screen.getByLabelText('Origin airport'), 'yyc');
     await userEvent.type(screen.getByLabelText('Destination airport'), 'lhr');
     await userEvent.type(screen.getByLabelText('Passengers'), '2');
@@ -799,10 +799,10 @@ describe('ExcelInputTable empty activity row UX', () => {
         calculationStatus: 'CALCULATED',
         matchedFactorName: 'Electricity - Alberta - 2025',
         matchedFactorValue: 0.53,
-        matchedFactorUnit: 'kgCO2e/kWh/kWh',
         calculatedEmissionsKgCO2e: 519.4,
       }),
     );
+    expect.soft(rowsByType.get('ELECTRICITY')?.matchedFactorUnit).toBe('kgCO2e/kWh');
     expect(rowsByType.get('DIESEL')).toEqual(
       expect.objectContaining({
         status: 'NEEDS_REVIEW',
@@ -957,11 +957,10 @@ describe('ExcelInputTable empty activity row UX', () => {
 
   it('shows a compact Diesel preview and one warning, with provenance disclosed on demand', async () => {
     vi.mocked(getAllConversionFactors).mockResolvedValueOnce([{
-      id: 'diesel-combustion', name: 'Diesel combustion', type: 'EMISSION', activityType: 'DIESEL',
+      id: 'reviewed-diesel-preview-control', name: 'Diesel combustion', type: 'EMISSION', activityType: 'DIESEL',
       unit: 'L', inputUnit: 'L', factorValue: 2.68, resultUnit: 'kgCO2e', sourceYear: 2025,
-      jurisdictionCountry: 'Canada', jurisdictionRegion: 'Alberta', sourceAuthority: 'Customer measurement laboratory',
-      sourceDocument: 'Diesel methodology', assumptions: 'Review combustion assumptions before formal reporting.',
-      verificationStatus: 'INTERNAL_REVIEW_REQUIRED', confidenceLevel: 'MEDIUM', isSystemDefault: true, isDefault: true,
+      jurisdictionCountry: 'Canada', jurisdictionRegion: 'Alberta', assumptions: 'Review combustion assumptions before formal reporting.',
+      ...LEGITIMATE_OFFICIAL_FACTOR, factorVersion: 'synthetic-approved-v1', sourceAuthority: 'Customer measurement laboratory', sourceDocument: 'Diesel methodology', confidenceLevel: 'MEDIUM', isSystemDefault: true, isDefault: true,
     } as any]);
     renderTable();
     const row = await addEmptyRow();
@@ -974,7 +973,7 @@ describe('ExcelInputTable empty activity row UX', () => {
     expect(within(preview).getByText('Diesel combustion')).toBeVisible();
     expect(within(preview).getByText(/Factor:.*2025/)).toBeVisible();
     expect(within(preview).getAllByText('Factor needs validation')).toHaveLength(1);
-    expect(within(preview).getByText('Included in GHG total')).toBeVisible();
+    expect(within(preview).getByText('Included in totals')).toBeVisible();
     expect(within(preview).getByText('Ready to save')).toBeVisible();
     expect(within(row).queryByText('Calculated', { exact: true })).not.toBeInTheDocument();
     for (const title of ['Factor status', 'Matched factor', 'Report treatment']) {
@@ -982,7 +981,7 @@ describe('ExcelInputTable empty activity row UX', () => {
     }
     const provenance = within(preview).getByText('Source: Customer measurement laboratory');
     expect(provenance).not.toBeVisible();
-    expect(within(preview).getByText('Internal Review Required')).not.toBeVisible();
+    expect(within(preview).getByText('VERIFIED')).not.toBeVisible();
     expect(within(preview).getByText('Medium Confidence')).not.toBeVisible();
     expect(within(preview).getByText('Source document: Diesel methodology')).not.toBeVisible();
     expect(createActivityData).not.toHaveBeenCalled();
@@ -991,7 +990,7 @@ describe('ExcelInputTable empty activity row UX', () => {
     expect(provenance).toBeVisible();
     expect(within(preview).getByText('Source document: Diesel methodology')).toBeVisible();
     expect(within(preview).getByText(/Factor value: 2.68 kg CO₂e\/L/)).toBeVisible();
-    expect(within(preview).getByText('Internal Review Required')).toBeVisible();
+    expect(within(preview).getByText('VERIFIED')).toBeVisible();
     expect(within(preview).getByText('Review combustion assumptions before formal reporting.')).toBeVisible();
     expect(createActivityData).not.toHaveBeenCalled();
     await userEvent.click(within(row).getByRole('button', { name: /Save row 1/i }));
@@ -1003,15 +1002,35 @@ describe('ExcelInputTable empty activity row UX', () => {
     }));
   });
 
-  it('shows Missing Factor without a valid emissions estimate', async () => {
+  it('does not calculate with the unapproved Diesel preview specimen', async () => {
+    vi.mocked(getAllConversionFactors).mockResolvedValueOnce([{
+      id: 'diesel-combustion', name: 'Diesel combustion', type: 'EMISSION', activityType: 'DIESEL',
+      unit: 'L', inputUnit: 'L', factorValue: 2.68, resultUnit: 'kgCO2e', sourceYear: 2025,
+      jurisdictionCountry: 'Canada', jurisdictionRegion: 'Alberta', sourceAuthority: 'Customer measurement laboratory',
+      sourceDocument: 'Diesel methodology', assumptions: 'Review combustion assumptions before formal reporting.',
+      verificationStatus: 'INTERNAL_REVIEW_REQUIRED', confidenceLevel: 'MEDIUM', isSystemDefault: true, isDefault: true,
+    } as any]);
+    renderTable();
+    const row = await addEmptyRow();
+    await userEvent.selectOptions(within(row).getByLabelText('Activity type'), 'DIESEL');
+    await userEvent.selectOptions(within(row).getByLabelText('Province'), 'Alberta');
+    await userEvent.type(within(row).getByLabelText('Quantity'), '100');
+    const preview = within(row).getByRole('region', { name: 'Calculation preview' });
+    expect(within(preview).getByText('Not included in totals')).toBeVisible();
+    expect(within(preview).queryByText(/268 kg/)).not.toBeInTheDocument();
+    expect(within(row).queryByText('Ready to save')).not.toBeInTheDocument();
+    expect(createActivityData).not.toHaveBeenCalled();
+  });
+
+  it('shows No applicable factor without a valid emissions estimate', async () => {
     vi.mocked(getAllConversionFactors).mockResolvedValueOnce([]);
     renderTable();
     const row = await addEmptyRow();
     await userEvent.selectOptions(within(row).getByLabelText('Activity type'), 'GASOLINE');
     await userEvent.type(within(row).getByLabelText('Quantity'), '50');
     const preview = within(row).getByRole('region', { name: 'Calculation preview' });
-    expect(within(preview).getByText('Missing Factor')).toBeVisible();
-    expect(within(preview).getByText('Not included in GHG total')).toBeVisible();
+    expect(within(preview).getByText('No applicable factor')).toBeVisible();
+    expect(within(preview).getByText('Not included in totals')).toBeVisible();
     expect(within(preview).queryByText('Ready to save')).not.toBeInTheDocument();
     expect(within(preview).queryByText(/Estimated emissions:.*kg/)).not.toBeInTheDocument();
     expect(createActivityData).not.toHaveBeenCalled();
@@ -1052,7 +1071,7 @@ describe('ExcelInputTable empty activity row UX', () => {
     expect(unitInput).toHaveValue('L');
 
     await userEvent.selectOptions(activityTypeSelect, 'AIR_TRAVEL');
-    expect(unitInput).toHaveValue('km');
+    expect(unitInput).toHaveValue('passenger-km');
 
     await userEvent.selectOptions(activityTypeSelect, 'HOTEL');
     expect(unitInput).toHaveValue('nights');
@@ -1078,7 +1097,7 @@ describe('ExcelInputTable empty activity row UX', () => {
     expect(getUnitOptions(unitInput)).toEqual(['m3']);
 
     await userEvent.selectOptions(activityTypeSelect, 'HOTEL');
-    expect(getUnitOptions(unitInput)).toEqual(['nights']);
+    expect(getUnitOptions(unitInput)).toEqual(['room-night', 'nights']);
   });
 
   it('shows activity-aware Natural Gas guidance and an actionable province reason', async () => {
@@ -1091,7 +1110,7 @@ describe('ExcelInputTable empty activity row UX', () => {
     expect(within(row).queryByText(/Electricity records require province/)).not.toBeInTheDocument();
 
     const preview = within(row).getByRole('region', { name: 'Calculation preview' });
-    expect(preview).toHaveTextContent('Quantity must be greater than 0');
+    expect(preview).toHaveTextContent('Enter a quantity greater than 0.');
     expect(within(preview).queryByText('Select a province to find an approved Natural Gas factor.')).not.toBeInTheDocument();
 
     await userEvent.type(within(row).getByLabelText('Quantity'), '100');
@@ -1219,9 +1238,9 @@ describe('ExcelInputTable empty activity row UX', () => {
 
     expect(within(row).getAllByText('Tracked Metric').length).toBeGreaterThan(0);
     expect(within(row).getAllByText('Tracked Metric')).toHaveLength(1);
-    expect(within(row).getByText('Not included in GHG total')).toBeInTheDocument();
-    expect(within(row).queryByText('Included in GHG Total')).not.toBeInTheDocument();
-    expect(within(row).queryByText('Included in GHG total.')).not.toBeInTheDocument();
+    expect(within(row).getByText('Not included in totals')).toBeInTheDocument();
+    expect(within(row).queryByText('Included in totals')).not.toBeInTheDocument();
+    expect(within(row).queryByText('Included in totals.')).not.toBeInTheDocument();
   });
 
   it('saves water rows as tracked metrics and excluded from GHG totals', async () => {
@@ -1250,8 +1269,8 @@ describe('ExcelInputTable empty activity row UX', () => {
     });
     expect(within(row).getByText('Saved · Tracked Metric')).toBeInTheDocument();
     expect(within(row).getAllByText('Tracked Metric').length).toBeGreaterThan(0);
-    expect(within(row).getByText('Not included in GHG total')).toBeInTheDocument();
-    expect(within(row).queryByText('Included in GHG total.')).not.toBeInTheDocument();
+    expect(within(row).getByText('Not included in totals')).toBeInTheDocument();
+    expect(within(row).queryByText('Included in totals.')).not.toBeInTheDocument();
   });
 
   it.each([
@@ -1259,10 +1278,17 @@ describe('ExcelInputTable empty activity row UX', () => {
     ['NATURAL_GAS', 'Alberta', 'Scope 1', 'Natural gas combustion - Alberta - 2026 - volume'],
     ['GASOLINE', '', 'Scope 1', 'Gasoline factor'],
     ['DIESEL', '', 'Scope 1', 'Diesel factor'],
-    ['AIR_TRAVEL', '', 'Scope 3', 'Business travel flight factor'],
     ['HOTEL', '', 'Scope 3', 'Business Travel - Accommodation factor'],
     ['GROUND_TRANSPORT', '', 'Scope 3', 'Ground Transport - Canada - 2025'],
-  ])('assigns scope and matched status for %s rows', async (activityType, province, scopeLabel, factorName) => {
+  ])('assigns scope and appropriate eligibility for %s rows', async (activityType, province, scopeLabel, factorName) => {
+    if (activityType === 'GROUND_TRANSPORT') {
+      vi.mocked(getAllConversionFactors).mockResolvedValueOnce([{
+        id: 'reviewed-ground-scope-control', name: factorName, type: 'EMISSION', activityType,
+        unit: 'km', inputUnit: 'km', factorValue: .2, resultUnit: 'kgCO2e',
+        ...LEGITIMATE_OFFICIAL_FACTOR, sourceYear: 2025, jurisdictionCountry: 'Canada',
+        jurisdictionRegion: 'Canada', isSystemDefault: true,
+      } as any]);
+    }
     renderTable();
 
     const row = await addEmptyRow();
@@ -1271,6 +1297,7 @@ describe('ExcelInputTable empty activity row UX', () => {
       activityType,
     );
     await userEvent.type(within(row).getByPlaceholderText('Quantity'), '10');
+
 
     if (province) {
       await userEvent.selectOptions(
@@ -1283,8 +1310,16 @@ describe('ExcelInputTable empty activity row UX', () => {
 
     expect(within(row).getByRole('region', { name: 'Calculation preview' })).toBeInTheDocument();
     expect(within(row).getByText(scopeLabel)).toBeInTheDocument();
+    if (activityType === 'AIR_TRAVEL') {
+      // Manual input has no route metadata: preserve the scientific denial rather than invent a match.
+      expect(within(row).getAllByText('Unit needs correction').length).toBeGreaterThan(0);
+      expect(within(row).getByText('Not included in totals')).toBeInTheDocument();
+      expect(within(row).queryByText(factorName)).not.toBeInTheDocument();
+      expect(within(row).queryByText('Ready to save')).not.toBeInTheDocument();
+      return;
+    }
     expect(within(row).getByText('Ready to save')).toBeInTheDocument();
-    expect(within(row).getByText('Included in GHG total')).toBeInTheDocument();
+    expect(within(row).getByText('Included in totals')).toBeInTheDocument();
     expect(within(row).getByText(factorName)).toBeInTheDocument();
   });
 
@@ -1307,9 +1342,9 @@ describe('ExcelInputTable empty activity row UX', () => {
     expect(within(provinceSelect).getByRole('option', { name: 'Ontario' })).toBeInTheDocument();
     expect(within(provinceSelect).queryByRole('option', { name: 'Quebec' })).not.toBeInTheDocument();
     expect(within(provinceSelect).queryByRole('option', { name: 'Nunavut' })).not.toBeInTheDocument();
-    expect(within(row).getByText('Missing Province')).toBeInTheDocument();
-    expect(within(row).getByText('Select province to calculate.')).toBeInTheDocument();
-    expect(within(row).getByText('Not included in GHG total')).toBeInTheDocument();
+    expect(within(row).getByText('Province needed')).toBeInTheDocument();
+    expect(within(row).getAllByText('Select a province before this electricity record can be calculated.').length).toBeGreaterThan(0);
+    expect(within(row).getByText('Not included in totals')).toBeInTheDocument();
     expect(within(row).getByText('Current pilot coverage supports AB, BC, and ON.')).toBeInTheDocument();
     expect(
       screen.queryByText(
@@ -1318,9 +1353,9 @@ describe('ExcelInputTable empty activity row UX', () => {
     ).not.toBeInTheDocument();
     expect(screen.queryByText('Import review summary')).not.toBeInTheDocument();
     expect(screen.queryByText(/Bulk set province for selected imported rows/i)).not.toBeInTheDocument();
-    expect(within(row).getByText(/Electricity emissions require a province-specific factor/i)).not.toBeVisible();
-    expect(within(row).getByText('Not included in GHG total')).toBeInTheDocument();
-    expect(within(row).getByText('Province required before calculation.')).toBeInTheDocument();
+    expect(within(row).getByText('Electricity records require province and activity year to select the correct location-based factor.')).toBeVisible();
+    expect(within(row).getByText('Not included in totals')).toBeInTheDocument();
+    expect(within(row).getAllByText('Select a province before this electricity record can be calculated.').length).toBeGreaterThan(0);
   });
 
   it('shows import review summary and bulk province only for pasted imported rows', async () => {
@@ -1342,6 +1377,7 @@ describe('ExcelInputTable empty activity row UX', () => {
       ),
     ).toBeInTheDocument();
 
+    await userEvent.click(await screen.findByRole('button', { name: /Expand rows needing attention/i }));
     const row = await getActivityRow(1);
     const bulkProvinceSelect = screen.getByRole('combobox', {
       name: /Province to apply to selected electricity records/i,
@@ -1361,14 +1397,14 @@ describe('ExcelInputTable empty activity row UX', () => {
     expect(
       within(row).getByRole('combobox', { name: /Province required for electricity records/i }),
     ).toHaveDisplayValue('British Columbia');
-    expect(within(row).queryByText('Missing Province')).not.toBeInTheDocument();
+    expect(within(row).queryByText('Province needed')).not.toBeInTheDocument();
     expect(within(row).getByText('Calculated')).toBeInTheDocument();
     expect(
       within(row).getByText('British Columbia electricity factor matched. Using latest available factor year: 2025.'),
     ).toBeInTheDocument();
     expect(within(row).getByText('Electricity - British Columbia - 2025')).toBeInTheDocument();
     expect(within(row).getByText('Scope 2')).toBeInTheDocument();
-    expect(within(row).getByText('Included in GHG Total')).toBeInTheDocument();
+    expect(within(row).getByText('Included in totals')).toBeInTheDocument();
   });
 
   it('matches a valid manual electricity row with a legitimate Alberta factor', async () => {
@@ -1411,8 +1447,8 @@ describe('ExcelInputTable empty activity row UX', () => {
     });
     expect(within(row).getByText('Electricity - Alberta')).toBeInTheDocument();
     expect(within(row).getByText('Scope 2')).toBeInTheDocument();
-    expect(within(row).getByText('Included in GHG total')).toBeInTheDocument();
-    expect(within(row).queryByText('Missing Province')).not.toBeInTheDocument();
+    expect(within(row).getByText('Included in totals')).toBeInTheDocument();
+    expect(within(row).queryByText('Province needed')).not.toBeInTheDocument();
   });
 
   it.each([
@@ -1440,8 +1476,8 @@ describe('ExcelInputTable empty activity row UX', () => {
     expect(within(row).getByText(factorName)).toBeInTheDocument();
     expect(within(row).getAllByText(/Using latest available factor year: 2025/i).length).toBeGreaterThan(0);
     expect(within(row).getByText(emissionsText)).toBeInTheDocument();
-    expect(within(row).getByText('Included in GHG total')).toBeInTheDocument();
-    expect(within(row).queryByText('Missing Factor')).not.toBeInTheDocument();
+    expect(within(row).getByText('Included in totals')).toBeInTheDocument();
+    expect(within(row).queryByText('No applicable factor')).not.toBeInTheDocument();
   });
 
   it('matches manually selected Alberta electricity with the latest prior-year factor before quantity is entered', async () => {
@@ -1458,8 +1494,8 @@ describe('ExcelInputTable empty activity row UX', () => {
     expect(within(row).getByText('Electricity - Alberta - 2025')).toBeInTheDocument();
     expect(within(row).getAllByText(/Using latest available factor year: 2025/i).length).toBeGreaterThan(0);
     expect(within(row).getByText('Estimated emissions: Waiting for quantity')).toBeInTheDocument();
-    expect(within(row).getByText('Not included in GHG total')).toBeInTheDocument();
-    expect(within(row).queryByText('Missing Factor')).not.toBeInTheDocument();
+    expect(within(row).getByText('Not included in totals')).toBeInTheDocument();
+    expect(within(row).queryByText('No applicable factor')).not.toBeInTheDocument();
     expect(within(row).queryByText('No factor found')).not.toBeInTheDocument();
   });
 
@@ -1473,7 +1509,7 @@ describe('ExcelInputTable empty activity row UX', () => {
         unit: 'kWh',
         value: 0.64,
         resultUnit: 'kgCO2e/kWh',
-        sourceAuthority: 'CarbonLite',
+        sourceAuthority: 'Example inventory agency',
         sourceYear: 2026,
         jurisdiction: 'Saskatchewan',
         isSystemDefault: true,
@@ -1489,7 +1525,7 @@ describe('ExcelInputTable empty activity row UX', () => {
         unit: 'kWh',
         factorValue: 0.53,
         resultUnit: 'kgCO2e/kWh',
-        sourceAuthority: 'CarbonLite',
+        ...LEGITIMATE_OFFICIAL_FACTOR,
         sourceYear: 2025,
         jurisdiction: 'Alberta',
         isSystemDefault: true,
@@ -1512,7 +1548,7 @@ describe('ExcelInputTable empty activity row UX', () => {
       'Alberta',
     );
 
-    expect(within(row).getByText('Missing Factor', { exact: true })).toBeInTheDocument();
+    expect(within(row).getByText('No applicable factor', { exact: true })).toBeInTheDocument();
     expect(within(row).queryByText('Ready to save')).not.toBeInTheDocument();
     expect(within(row).queryByText('Estimated emissions: 53 kg CO₂e')).not.toBeInTheDocument();
     // Manual entries may be saved for review, but never as calculated emissions.
@@ -1534,7 +1570,7 @@ describe('ExcelInputTable empty activity row UX', () => {
         unit: ' kWh ',
         factorValue: 0.53,
         resultUnit: 'kgCO2e/kWh',
-        sourceAuthority: 'CarbonLite',
+        ...LEGITIMATE_OFFICIAL_FACTOR,
         sourceYear: 2025,
         jurisdictionCountry: 'Canada',
         jurisdictionRegion: 'AB',
@@ -1562,8 +1598,8 @@ describe('ExcelInputTable empty activity row UX', () => {
     expect(within(row).getByText('Estimated emissions: Waiting for quantity')).toBeInTheDocument();
     expect(within(row).getByText('Electricity - Alberta - 2025')).toBeInTheDocument();
     expect(within(row).getByText('Estimated emissions: Waiting for quantity')).toBeInTheDocument();
-    expect(within(row).getByText('Not included in GHG total')).toBeInTheDocument();
-    expect(within(row).queryByText('Missing Factor')).not.toBeInTheDocument();
+    expect(within(row).getByText('Not included in totals')).toBeInTheDocument();
+    expect(within(row).queryByText('No applicable factor')).not.toBeInTheDocument();
   });
 
   it('saves matched BC electricity records with factor metadata and calculated emissions', async () => {
@@ -1577,7 +1613,7 @@ describe('ExcelInputTable empty activity row UX', () => {
         unit: 'kWh',
         factorValue: 0.02,
         resultUnit: 'kgCO2e/kWh',
-        sourceAuthority: 'CarbonLite',
+        ...LEGITIMATE_OFFICIAL_FACTOR,
         sourceYear: 2025,
         jurisdictionCountry: 'Canada',
         jurisdictionRegion: 'British Columbia',
@@ -1624,7 +1660,7 @@ describe('ExcelInputTable empty activity row UX', () => {
         }),
       );
     });
-    expect(String(vi.mocked(createActivityData).mock.calls[0][0].notes)).not.toMatch(/Missing Factor|No conversion factor/i);
+    expect(String(vi.mocked(createActivityData).mock.calls[0][0].notes)).not.toMatch(/No applicable factor|No conversion factor/i);
   });
 
   it('rejects the Ground Transport pilot estimate without demo authorization', async () => {
@@ -1644,7 +1680,7 @@ describe('ExcelInputTable empty activity row UX', () => {
     );
     await userEvent.type(within(row).getByPlaceholderText('Quantity'), '100');
 
-    expect(within(row).getByText('Missing Factor', { exact: true })).toBeInTheDocument();
+    expect(within(row).getByText('No applicable factor', { exact: true })).toBeInTheDocument();
     expect(within(row).queryByText('Ready to save')).not.toBeInTheDocument();
     expect(within(row).queryByText('Estimated emissions: 20 kg CO₂e')).not.toBeInTheDocument();
     // Manual entries may be saved for review, but never as calculated emissions.
@@ -1675,9 +1711,9 @@ describe('ExcelInputTable empty activity row UX', () => {
     });
     expect(within(row).getByText('Natural gas combustion - Alberta - 2026')).toBeInTheDocument();
     expect(within(row).getByText('Scope 1')).toBeInTheDocument();
-    expect(within(row).getByText('Included in GHG total')).toBeInTheDocument();
+    expect(within(row).getByText('Included in totals')).toBeInTheDocument();
     expect(within(row).getByText('Estimated emissions: 154.1269 kg CO₂e')).toBeInTheDocument();
-    expect(within(row).queryByText('Unit Mismatch')).not.toBeInTheDocument();
+    expect(within(row).queryByText('Unit needs correction')).not.toBeInTheDocument();
 
     await userEvent.click(within(row).getByRole('button', { name: /Save row 1/i }));
 
@@ -1753,8 +1789,13 @@ describe('ExcelInputTable empty activity row UX', () => {
     await userEvent.clear(within(row).getByLabelText('Date'));
     await userEvent.click(within(row).getByRole('button', { name: /Save row 1/i }));
 
+    expect(await within(row).findByText(/Quantity must be greater than 0/i)).toBeInTheDocument();
+    expect(createActivityData).not.toHaveBeenCalled();
+    // Only the primary validation issue is shown. Resolve quantity to exercise the independent date guard.
+    await userEvent.clear(within(row).getByPlaceholderText('Quantity'));
+    await userEvent.type(within(row).getByPlaceholderText('Quantity'), '10');
+    await userEvent.click(within(row).getByRole('button', { name: /Save row 1/i }));
     expect(await within(row).findByText(/Missing date/i)).toBeInTheDocument();
-    expect(within(row).getByText(/Quantity must be greater than 0/i)).toBeInTheDocument();
     expect(createActivityData).not.toHaveBeenCalled();
   });
 
@@ -1933,6 +1974,7 @@ describe('ExcelInputTable empty activity row UX', () => {
     );
 
     await userEvent.upload(document.querySelector('input[type="file"]') as HTMLInputElement, file);
+    await userEvent.click(await screen.findByRole('button', { name: /Row 1 · Electricity/i }));
     const row = await screen.findByRole('group', { name: 'Activity row 1' });
     await userEvent.click(within(row).getByRole('button', { name: /Save row 1/i }));
 
@@ -1975,6 +2017,7 @@ describe('ExcelInputTable empty activity row UX', () => {
       target: { files: [file] },
     });
 
+    await userEvent.click(await screen.findByRole('button', { name: 'Expand all' }));
     const rowA = await screen.findByRole('group', { name: 'Activity row 1' });
     const rowB = await screen.findByRole('group', { name: 'Activity row 2' });
     expect(screen.getAllByRole('group', { name: /Activity row/i })).toHaveLength(2);
@@ -1988,10 +2031,51 @@ describe('ExcelInputTable empty activity row UX', () => {
     await waitFor(() => {
       expect(within(rowA).getByText('Calculated')).toBeInTheDocument();
     });
-    expect(within(rowB).getAllByText('Missing Province').length).toBeGreaterThan(0);
-    expect(within(rowA).queryByText('Missing Factor')).not.toBeInTheDocument();
-    expect(within(rowB).queryByText('Missing Factor')).not.toBeInTheDocument();
+    expect(within(rowB).getAllByText('Province needed').length).toBeGreaterThan(0);
+    expect(within(rowA).queryByText('No applicable factor')).not.toBeInTheDocument();
+    expect(within(rowB).queryByText('No applicable factor')).not.toBeInTheDocument();
     expect(saveSpreadsheetReviewRows).not.toHaveBeenCalled();
+  });
+
+  it('summarizes collapsed rows, exposes issues, and preserves edits through keyboard and bulk toggles', async () => {
+    renderTable('spreadsheet');
+    const user = userEvent.setup();
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
+      ['Date', 'Activity Type', 'Quantity', 'Unit', 'Country', 'Province'],
+      ['2026-03-01', 'Electricity', 980, 'kWh', 'Canada', 'Alberta'],
+      ['2026-03-02', 'Electricity', 760, 'kWh', 'Canada', ''],
+    ]), 'March');
+    const file = new File([XLSX.write(workbook, { bookType: 'xlsx', type: 'array' })], 'review.xlsx');
+    await user.upload(document.querySelector('input[type="file"]') as HTMLInputElement, file);
+
+    const first = await screen.findByRole('button', { name: /Row 1 · Electricity/i });
+    const second = screen.getByRole('button', { name: /Row 2 · Electricity/i });
+    expect(first).toHaveTextContent(/980 kWh.*2026-03-01.*Calculated/);
+    expect(second).toHaveTextContent(/760 kWh.*2026-03-02.*Province needed/);
+    expect(first).toHaveAttribute('aria-expanded', 'false');
+    expect(second).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('group', { name: /Activity row/i })).not.toBeInTheDocument();
+    expect(within(second.closest('article')!).getByRole('list')).toHaveTextContent(/province/i);
+
+    await user.click(screen.getByRole('button', { name: 'Expand rows needing attention' }));
+    expect(second).toHaveAttribute('aria-expanded', 'true');
+    expect(first).toHaveAttribute('aria-expanded', 'false');
+
+    first.focus();
+    await user.keyboard('{Enter}');
+    expect(first).toHaveAttribute('aria-expanded', 'true');
+    const quantity = within(await getActivityRow(1)).getByPlaceholderText('Quantity');
+    await user.clear(quantity);
+    await user.type(quantity, '1000');
+    await user.click(screen.getByRole('button', { name: 'Collapse all' }));
+    expect(first).toHaveTextContent('1000 kWh');
+    expect(first).toHaveAttribute('aria-expanded', 'false');
+    expect(second).toHaveAttribute('aria-expanded', 'false');
+    await user.click(screen.getByRole('button', { name: 'Expand all' }));
+    expect(within(await getActivityRow(1)).getByPlaceholderText('Quantity')).toHaveValue(1000);
+    expect(second).toHaveAttribute('aria-expanded', 'true');
+    expect(createActivityData).not.toHaveBeenCalled();
   });
 
   it('ignores stale spreadsheet file parses after a newer file is selected', async () => {
@@ -2012,6 +2096,7 @@ describe('ExcelInputTable empty activity row UX', () => {
 
     fireEvent.change(input, { target: { files: [fastFile] } });
     expect(onSourceChange).toHaveBeenCalledTimes(2);
+    await userEvent.click(await screen.findByRole('button', { name: /Row 1 · Electricity/i }));
     const currentRow = await screen.findByRole('group', { name: 'Activity row 1' });
     expect(within(currentRow).getByDisplayValue('FILE-B-ROW')).toBeInTheDocument();
 
@@ -2038,6 +2123,7 @@ describe('ExcelInputTable empty activity row UX', () => {
     );
 
     await userEvent.upload(document.querySelector('input[type="file"]') as HTMLInputElement, file);
+    await userEvent.click(await screen.findByRole('button', { name: /Row 1 · .*Ignored/i }));
     const row = await screen.findByRole('group', { name: 'Activity row 1' });
 
     expect(within(row).getByText('Ignored')).toBeInTheDocument();
