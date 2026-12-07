@@ -49,7 +49,8 @@ import {
   REPORTS_ROUTE,
 } from '../constants/routes';
 import { queryClient } from '../queryClient';
-import { getOrganizationAiStatus } from '../services/aiAuthorization';
+import { getOrganizationAiStatus, type OrganizationAiStatus } from '../services/aiAuthorization';
+import { getAiUnavailableMessage, getExtractionIssue } from './input-data/domain/extractionAvailability';
 import {
   readOnlyNoticeStyle,
   sampleBannerStyle,
@@ -256,7 +257,7 @@ function getUploadPermissionDeniedReason(user: ReturnType<typeof getCurrentUser>
 
 export function UploadPage() {
   const location = useLocation();
-  const { confirm } = useAppDialog();
+  const { confirm, showError } = useAppDialog();
   const [activeInputMethod, setActiveInputMethod] = useState<InputMethod>(
     () => getRouteInputMethod(location.state) ?? 'documents',
   );
@@ -279,14 +280,26 @@ export function UploadPage() {
     right: number;
   } | null>(null);
   const [selectedDocumentIds, setSelectedDocumentIds] = useState<string[]>([]);
-  const [aiExtractionEnabled, setAiExtractionEnabled] = useState<boolean | null>(null);
+  const [aiAvailability, setAiAvailability] = useState<{
+    organizationId: string | null;
+    status: OrganizationAiStatus | null;
+  } | null>(null);
+  const extractionActionPending = useRef(false);
+  const [checkingExtraction, setCheckingExtraction] = useState(false);
   const currentUser = getCurrentUser();
+  const customerAccount = getAccountType(currentUser) === 'CUSTOMER';
+  const organizationId = getOrganizationId(currentUser);
+  const currentAiAvailability = aiAvailability?.organizationId === organizationId ? aiAvailability : null;
+  const aiStatus = currentAiAvailability?.status;
+  const automaticDocumentExtractionEnabled = aiStatus?.enabled === true;
+  const extractionDisabledReason = currentAiAvailability
+    ? getAiUnavailableMessage(currentAiAvailability.status)
+    : 'Checking organization AI authorization…';
   const canUploadData = canUploadFiles(currentUser);
   const canImportData = canImportDraftRows(currentUser);
   const canDeleteDocuments = canImportData;
   const canSetProvinceOnDraftRows = canSetProvinceForActivityRecords(currentUser);
   const pilotReviewerReadOnly = isPilotReviewer(currentUser);
-  const customerAccount = getAccountType(currentUser) === 'CUSTOMER';
   const showSampleDataControls =
     getAccountType(currentUser) === 'INTERNAL_TEST' &&
     String(currentUser?.status ?? '').trim().toUpperCase() === 'DEMO';
@@ -346,6 +359,7 @@ export function UploadPage() {
       onConfirmStarted: (ids) => { setLastConfirmDocumentId(ids.join(', ')); setLastImportedDocumentIds(ids); },
       onValidationIssue: scrollToImportValidation,
       onImportCompleted: navigateToDataRecordsAfterConfirm,
+      onExtractionFailed: handleExtractionFailure,
       onDocumentsExtracted: (items) => { if (items.length === 1) setReviewRouteDocument(items[0].id); },
     },
   });
@@ -360,7 +374,7 @@ export function UploadPage() {
   const selectableVisibleDocuments = visibleDocuments.filter(hasImportedRecords);
   const selectedImportedDocuments = selectedDocuments.filter(hasImportedRecords);
   const selectedDocumentsActionLabel = 'View calculation results';
-  const isProcessing = upload.uploading || isReviewProcessing;
+  const isProcessing = checkingExtraction || upload.uploading || upload.uploadExtractInProgress || isReviewProcessing;
   const selectedDocumentsActionDisabled =
     selectedImportedDocuments.length === 0 ||
     selectedImportedDocuments.length !== selectedDocumentIds.length ||
@@ -380,20 +394,12 @@ export function UploadPage() {
 
   useEffect(() => {
     let current = true;
-    if (!customerAccount) {
-      setAiExtractionEnabled(null);
-      return () => { current = false; };
-    }
-    setAiExtractionEnabled(null);
+    if (!organizationId || pilotReviewerReadOnly) return;
     void getOrganizationAiStatus()
-      .then((status) => {
-        if (current) setAiExtractionEnabled(status.enabled);
-      })
-      .catch(() => {
-        if (current) setAiExtractionEnabled(false);
-      });
+      .then((status) => { if (current) setAiAvailability({ organizationId, status }); })
+      .catch(() => { if (current) setAiAvailability({ organizationId, status: null }); });
     return () => { current = false; };
-  }, [customerAccount, currentUser?.organizationId]);
+  }, [organizationId, pilotReviewerReadOnly]);
 
   function clearFeedback() {
     setError(null);
@@ -696,36 +702,87 @@ export function UploadPage() {
     setSuccessMessage(ACTIVITY_DATA_SAVED_SUCCESS_MESSAGE);
   }
 
-  async function handleUploadAndExtract() {
-    let requestId: number | null = null;
+  function openInputMethod(method: InputMethod) {
+    setActiveInputMethod(method);
+    requestAnimationFrame(() => document.getElementById(`input-method-${method}`)?.focus());
+  }
+
+  function showExtractionIssue(message: string) {
+    showError({
+      title: 'Document extraction unavailable',
+      message: `${message} You can enter data manually or import a spreadsheet.`,
+      actions: [
+        { label: 'Manual entry', onSelect: () => openInputMethod('manual') },
+        { label: 'Spreadsheet import', onSelect: () => openInputMethod('spreadsheet') },
+      ],
+    });
+  }
+
+  async function refreshAiAvailability() {
+    if (!organizationId) return null;
+    const status = await getOrganizationAiStatus().catch(() => null);
+    if (getOrganizationId(getCurrentUser()) !== organizationId) return null;
+    setAiAvailability({ organizationId, status });
+    return status;
+  }
+
+  async function verifyExtractionAvailability() {
+    const status = await refreshAiAvailability();
+    if (getOrganizationId(getCurrentUser()) !== organizationId) return false;
+    if (status?.enabled === true) return true;
+    setSuccessMessage(null);
+    showExtractionIssue(`${getAiUnavailableMessage(status)} No document was sent to the AI provider in this attempt.`);
+    return false;
+  }
+
+  function handleExtractionFailure(error: unknown) {
+    if (getOrganizationId(getCurrentUser()) !== organizationId) return;
+    const issue = getExtractionIssue(error);
+    showExtractionIssue(`${issue.message} Any uploaded document remains in Documents. Check its status there before retrying; there is no need to upload it again unless the source file is missing.`);
+    if (issue.authorization) {
+      setAiAvailability({ organizationId, status: null });
+      void refreshAiAvailability();
+    }
+  }
+
+  async function handleDocumentUpload(extract: boolean) {
+    if (isProcessing || !canUploadData || extractionActionPending.current) return;
+    extractionActionPending.current = true;
     upload.beginUploadAndExtract();
+    let requestId: number | null = null;
+    let uploaded = false;
     try {
+      if (extract && !await verifyExtractionAvailability()) return;
+      if (getOrganizationId(getCurrentUser()) !== organizationId) return;
+
       const uploadPromise = upload.uploadSelectedFiles();
-      // uploadSelectedFiles begins its review generation synchronously via onFilesSelected.
       requestId = uploadReviewRequestRef.current;
       const uploadedDocuments = await uploadPromise;
       if (requestId === null || !review.actions.isActiveReviewRequest(requestId)) return;
-      if (uploadedDocuments.length === 0) {
-        if (canUploadData && upload.selectedFiles.length > 0) setSuccessMessage(null);
+      if (uploadedDocuments.length === 0) return;
+      uploaded = true;
+      await documents.refresh();
+      if (!review.actions.isActiveReviewRequest(requestId) ||
+          getOrganizationId(getCurrentUser()) !== organizationId) return;
+
+      setLatestDocumentId(uploadedDocuments[0].id);
+      if (!extract) {
+        setSuccessMessage(automaticDocumentExtractionEnabled
+          ? 'Document uploaded.'
+          : 'Document uploaded. AI document extraction is not enabled for this organization.');
         return;
       }
-      const refreshedDocuments = await documents.refresh();
-      if (!review.actions.isActiveReviewRequest(requestId)) return;
-      const latest = refreshedDocuments[0];
-      if (!latest) throw new Error('Upload completed, but no uploaded document was found.');
-      setLatestDocumentId(uploadedDocuments[0]?.id ?? latest.id);
-      setSuccessMessage(
-        upload.selectedFiles.length > 1
-          ? `Uploaded ${upload.selectedFiles.length} files. Extracting data now...`
-          : 'Upload completed. Extracting data now...',
-      );
-      await handleExtractDocuments(uploadedDocuments);
-    } catch {
+
+      setSuccessMessage('Upload completed. Extracting data now...');
+      await runDocumentExtraction(uploadedDocuments);
+    } catch (failure) {
       if (requestId === null || !review.actions.isActiveReviewRequest(requestId)) return;
-      setError('Extraction could not identify valid activity rows.');
-      setSuccessMessage(null);
+      if (uploaded) handleExtractionFailure(failure);
+      else if (extract) showExtractionIssue(getExtractionIssue(failure).message);
+      else setError('The document could not be uploaded. Check Documents before trying again.');
     } finally {
       upload.finishUploadAndExtract();
+      extractionActionPending.current = false;
     }
   }
 
@@ -773,20 +830,28 @@ export function UploadPage() {
     return {
       ...actionModel,
       primaryAction: mutatingActions.has(actionModel.primaryAction.kind) &&
-        !canUseDocumentAction(actionModel.primaryAction.kind)
+        !canUseDocumentAction(actionModel.primaryAction.kind, doc)
         ? {
             ...actionModel.primaryAction,
             disabled: true,
-            title: 'You do not have permission to perform this action.',
+            title:
+              (actionModel.primaryAction.kind === 'extract' ||
+                actionModel.primaryAction.kind === 'reextract') &&
+              !canUseDocumentAction(actionModel.primaryAction.kind, doc) && canUploadData
+                ? extractionDisabledReason
+                : 'You do not have permission to perform this action.',
           }
         : actionModel.primaryAction,
-      menuActions: actionModel.menuActions.filter((action) => canUseDocumentAction(action.kind)),
+      menuActions: actionModel.menuActions.filter((action) => canUseDocumentAction(action.kind, doc)),
     };
   }
 
-  function canUseDocumentAction(kind: DocumentActionKind) {
+  function canUseDocumentAction(kind: DocumentActionKind, document: DocumentItem) {
     if (kind === 'delete') return canDeleteDocuments;
-    if (kind === 'uploadAgain' || kind === 'extract' || kind === 'reextract') return canUploadData;
+    if (kind === 'uploadAgain') return canUploadData;
+    if (kind === 'extract' || kind === 'reextract') {
+      return canUploadData && (review.actions.isSampleDocumentId(document.id) || aiStatus?.enabled === true);
+    }
     if (kind === 'import') return canImportData;
     return true;
   }
@@ -892,11 +957,7 @@ export function UploadPage() {
     await review.actions.previewDocument(doc, requestId);
   }
 
-  async function handleExtractDocuments(documentsToExtract: Array<{ id: string; fileName: string; createdAt?: string | null }>) {
-    if (documentsToExtract.length === 0) {
-      setError('No uploaded documents were found to extract.');
-      return;
-    }
+  async function runDocumentExtraction(documentsToExtract: Array<{ id: string; fileName: string; createdAt?: string | null }>) {
     const requestId = beginActiveReviewRequest({ clearRoute: true });
     await review.actions.extractDocuments(documentsToExtract, requestId);
   }
@@ -1052,14 +1113,19 @@ export function UploadPage() {
   }
 
   async function handleExtract(documentId: string) {
+    if (isProcessing || !canUploadData || extractionActionPending.current) return;
     const document = documents.items.find((doc) => doc.id === documentId);
-    await handleExtractDocuments([
-      {
-        id: documentId,
-        fileName: document?.fileName ?? documentId,
-        createdAt: document?.createdAt,
-      },
-    ]);
+    if (!document) return;
+    extractionActionPending.current = true;
+    setCheckingExtraction(true);
+    try {
+      if (!review.actions.isSampleDocumentId(documentId) && !await verifyExtractionAvailability()) return;
+      if (getOrganizationId(getCurrentUser()) !== organizationId) return;
+      await runDocumentExtraction([document]);
+    } finally {
+      extractionActionPending.current = false;
+      setCheckingExtraction(false);
+    }
   }
 
   function getSetProvinceDisabledReason() {
@@ -1259,6 +1325,7 @@ export function UploadPage() {
         </div>
       ) : null}
 
+
       {showSampleDataControls ? <div style={sampleBannerStyle}>
         <div>
           <strong>{sampleWorkspaceLoaded ? 'Example workspace loaded' : 'Try sample data'}</strong>
@@ -1278,10 +1345,15 @@ export function UploadPage() {
 
       {!pilotReviewerReadOnly && activeInputMethod === 'documents' ? (
       <>
-        {customerAccount && aiExtractionEnabled === false ? (
-          <div style={dataHandlingNoticeStyle} role="status">
-            <strong>AI document extraction is not enabled for this organization.</strong>
+        {!automaticDocumentExtractionEnabled ? (
+          <div id="document-ai-availability" style={{ ...dataHandlingNoticeStyle, ...errorStyle, marginBottom: 20 }} role="status">
+            <strong>{extractionDisabledReason}</strong>
             <span>Manual entry and spreadsheet import remain available.</span>
+            {currentAiAvailability ? (
+              <button type="button" style={secondaryButtonStyle} disabled={isProcessing} onClick={() => void refreshAiAvailability()}>
+                Check AI availability
+              </button>
+            ) : null}
           </div>
         ) : null}
         <DocumentUploadPanel
@@ -1291,6 +1363,7 @@ export function UploadPage() {
           canUploadData={canUploadData}
           uploadAccept={upload.uploadAccept}
           uploadExtractInProgress={upload.uploadExtractInProgress}
+          automaticExtractionEnabled={automaticDocumentExtractionEnabled}
           fileInputRef={upload.fileInputRef}
           uploadDisabledReason={!canUploadData ? getUploadPermissionDeniedReason(currentUser) : undefined}
           onChooseFiles={upload.handleChooseFile}
@@ -1299,7 +1372,9 @@ export function UploadPage() {
           onDragOver={upload.handleUploadDragOver}
           onDragLeave={upload.handleUploadDragLeave}
           onDrop={upload.handleUploadDrop}
-          onUploadAndExtract={handleUploadAndExtract}
+          extractionDisabledReason={!automaticDocumentExtractionEnabled ? extractionDisabledReason : undefined}
+          onUploadAndExtract={() => handleDocumentUpload(true)}
+          onUploadOnly={() => handleDocumentUpload(false)}
         />
       </>
       ) : null}

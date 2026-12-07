@@ -189,10 +189,12 @@ vi.mock('../components/ExcelInputTable', () => ({
     ),
 }));
 
+const { showAppError } = vi.hoisted(() => ({ showAppError: vi.fn() }));
+
 vi.mock('../components/AppDialog', () => ({
   useAppDialog: () => ({
     confirm: vi.fn(async () => true),
-    showError: vi.fn(),
+    showError: showAppError,
   }),
 }));
 
@@ -449,6 +451,7 @@ describe('UploadPage sample workflow', () => {
     vi.mocked(createActivityData).mockReset();
     vi.mocked(getAllActivityData).mockReset();
     vi.mocked(getAllConversionFactors).mockReset();
+    showAppError.mockClear();
     vi.mocked(getOrganizationAiStatus).mockReset();
     vi.mocked(getOrganizationAiStatus).mockResolvedValue({
       enabled: true,
@@ -531,11 +534,130 @@ describe('UploadPage sample workflow', () => {
       'AI document extraction is not enabled for this organization.',
     )).toBeInTheDocument();
     expect(screen.getByText('Manual entry and spreadsheet import remain available.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Extract data' })).toBeDisabled();
     expect(screen.getByRole('tab', { name: /import spreadsheet/i })).toBeEnabled();
     expect(screen.getByRole('tab', { name: /manual entry/i })).toBeEnabled();
     expect(screen.getByText(
       'Use synthetic or test data only. Do not upload real client, employee, customer, or confidential business data during this pilot.',
     )).toBeInTheDocument();
+  });
+
+  it('uploads a customer document without calling extraction when AI is disabled', async () => {
+    vi.mocked(getOrganizationAiStatus).mockResolvedValue({
+      enabled: false,
+      status: 'NOT_CONFIGURED',
+      provider: 'OPENAI',
+      processingScope: 'DOCUMENT_EXTRACTION',
+      effectiveAt: null,
+      expiresAt: null,
+      withdrawnAt: null,
+    });
+    const uploadedDocument = {
+      id: 'uploaded-without-ai',
+      fileName: 'upload-only.pdf',
+      fileUrl: '',
+      type: 'PDF',
+      status: 'UPLOADED',
+      createdAt: '2026-11-14T00:00:00.000Z',
+      updatedAt: '2026-11-14T00:00:00.000Z',
+    };
+    vi.mocked(uploadDocument).mockResolvedValue(uploadedDocument as any);
+    vi.mocked(getDocuments)
+      .mockResolvedValueOnce({ items: [], page: 1, pageSize: 20, total: 0, totalPages: 1 } as any)
+      .mockResolvedValue({ items: [uploadedDocument], page: 1, pageSize: 20, total: 1, totalPages: 1 } as any);
+
+    render(<MemoryRouter><UploadPage /></MemoryRouter>);
+
+    expect(await screen.findByText('AI document extraction is not enabled for this organization.')).toBeInTheDocument();
+    const fileInput = document.getElementById('document-upload-input') as HTMLInputElement;
+    await userEvent.upload(fileInput, new File(['pdf'], 'upload-only.pdf', { type: 'application/pdf' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Upload document' }));
+
+    expect(await screen.findByText('Document uploaded. AI document extraction is not enabled for this organization.')).toBeInTheDocument();
+    expect(uploadDocument).toHaveBeenCalledTimes(1);
+    expect(extractDocument).not.toHaveBeenCalled();
+    expect(await screen.findByText('upload-only.pdf')).toBeInTheDocument();
+  });
+
+  it('stops a stale grant before upload and offers alternative input methods', async () => {
+    render(<MemoryRouter><UploadPage /></MemoryRouter>);
+    const fileInput = document.getElementById('document-upload-input') as HTMLInputElement;
+    await userEvent.upload(fileInput, new File(['pdf'], 'synthetic.pdf', { type: 'application/pdf' }));
+    const extract = await screen.findByRole('button', { name: 'Extract data' });
+    await waitFor(() => expect(extract).toBeEnabled());
+
+    vi.mocked(getOrganizationAiStatus).mockResolvedValueOnce({
+      enabled: false, status: 'WITHDRAWN', provider: 'OPENAI', processingScope: 'DOCUMENT_EXTRACTION',
+      effectiveAt: null, expiresAt: null, withdrawnAt: '2026-11-27T00:00:00Z',
+    });
+    await userEvent.click(extract);
+
+    await waitFor(() => expect(showAppError).toHaveBeenCalledWith(expect.objectContaining({
+      message: expect.stringContaining('No document was sent to the AI provider in this attempt.'),
+      actions: expect.arrayContaining([
+        expect.objectContaining({ label: 'Manual entry' }),
+        expect.objectContaining({ label: 'Spreadsheet import' }),
+      ]),
+    })));
+    expect(extract).toBeDisabled();
+    expect(uploadDocument).not.toHaveBeenCalled();
+    expect(extractDocument).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Upload document' })).toBeEnabled();
+  });
+
+  it('keeps an uploaded document on backend denial and retries its existing ID', async () => {
+    // Production backend (ea56547) denies with a 403 message and no error code.
+    const PRODUCTION_AI_DENIAL = 'AI document extraction is not enabled for this organization. Use manual entry or spreadsheet import instead.';
+    vi.mocked(uploadDocument).mockResolvedValue(failedDocument as any);
+    vi.mocked(getDocuments).mockResolvedValue({ items: [failedDocument], page: 1, pageSize: 20, total: 1, totalPages: 1 } as any);
+    vi.mocked(extractDocument)
+      .mockRejectedValueOnce(new ApiError(
+        403,
+        'Forbidden',
+        { statusCode: 403, message: PRODUCTION_AI_DENIAL, error: 'Forbidden' },
+        'FORBIDDEN',
+        PRODUCTION_AI_DENIAL,
+      ))
+      .mockResolvedValueOnce({ parsedActivities: [], extractedRowCount: 0 } as any);
+    render(<MemoryRouter><UploadPage /></MemoryRouter>);
+    const fileInput = document.getElementById('document-upload-input') as HTMLInputElement;
+    await userEvent.upload(fileInput, new File(['pdf'], failedDocument.fileName, { type: 'application/pdf' }));
+    const extract = await screen.findByRole('button', { name: 'Extract data' });
+    await waitFor(() => expect(extract).toBeEnabled());
+    await userEvent.click(extract);
+    await waitFor(() => expect(showAppError).toHaveBeenCalledWith(expect.objectContaining({
+      message: expect.stringContaining('Any uploaded document remains in Documents.'),
+    })));
+    expect(showAppError.mock.lastCall?.[0].message).toContain('AI document extraction is not currently authorized for this organization.');
+    expect(showAppError.mock.lastCall?.[0].message).not.toContain('No document was sent');
+    const retry = await screen.findByRole('button', { name: 'Retry Extraction' });
+    await waitFor(() => expect(retry).toBeEnabled());
+    await userEvent.click(retry);
+    await waitFor(() => expect(extractDocument).toHaveBeenCalledTimes(2));
+    expect(extractDocument).toHaveBeenLastCalledWith(failedDocument.id);
+    expect(uploadDocument).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps Extract and Re-extract unavailable while customer AI status is unresolved', async () => {
+    vi.mocked(getOrganizationAiStatus).mockReturnValue(new Promise(() => {}));
+    vi.mocked(getDocuments).mockResolvedValue({
+      items: [failedDocument],
+      page: 1,
+      pageSize: 20,
+      total: 1,
+      totalPages: 1,
+    } as any);
+
+    render(<MemoryRouter><UploadPage /></MemoryRouter>);
+
+    const retry = await screen.findByRole('button', { name: 'Retry Extraction' });
+    expect(retry).toBeDisabled();
+    expect(retry).toHaveAttribute(
+      'title',
+      'Checking organization AI authorization…',
+    );
+    expect(screen.getByRole('button', { name: 'Upload document' })).toBeDisabled();
+    expect(extractDocument).not.toHaveBeenCalled();
   });
 
   it('F14: expands all 25 sources, opens later-page details, and scopes calculation results across pages', async () => {

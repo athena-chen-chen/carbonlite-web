@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { UploadPage } from './UploadPage';
 import { uploadDocument, type DocumentItem } from '../services/documents';
 import { extractDocument, getDocumentExtraction } from '../services/documentExtraction';
+import { getOrganizationAiStatus } from '../services/aiAuthorization';
 
 // Exercise the real paged document service and useDocuments through the existing page UI.
 vi.mock('../services/documents', async (original) => ({ ...await original<typeof import('../services/documents')>(), uploadDocument: vi.fn() }));
@@ -11,6 +12,7 @@ vi.mock('../services/documentExtraction', async (original) => ({ ...await origin
 vi.mock('../services/activityData', async (original) => ({ ...await original<typeof import('../services/activityData')>(), getAllActivityData: vi.fn().mockResolvedValue([]) }));
 vi.mock('../services/conversionFactors', async (original) => ({ ...await original<typeof import('../services/conversionFactors')>(), getAllConversionFactors: vi.fn().mockResolvedValue([]) }));
 vi.mock('../services/activityEvents', () => ({ trackActivityEvent: vi.fn().mockResolvedValue({}) }));
+vi.mock('../services/aiAuthorization', () => ({ getOrganizationAiStatus: vi.fn() }));
 vi.mock('../services/analytics.service', () => ({ track: vi.fn() }));
 vi.mock('../services/ga4.service', () => ({ trackEvent: vi.fn() }));
 vi.mock('../components/AppDialog', () => ({ useAppDialog: () => ({ confirm: vi.fn().mockResolvedValue(true), showError: vi.fn() }) }));
@@ -38,6 +40,15 @@ beforeEach(() => {
   localStorage.setItem('currentUser', JSON.stringify({ id: 'user', organizationId: 'org-1', role: 'ADMIN', accountType: 'CUSTOMER' }));
   localStorage.setItem('accessToken', 'token');
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
+  vi.mocked(getOrganizationAiStatus).mockResolvedValue({
+    enabled: true,
+    status: 'ENABLED',
+    provider: 'OPENAI',
+    processingScope: 'DOCUMENT_EXTRACTION',
+    effectiveAt: '2026-11-14T00:00:00.000Z',
+    expiresAt: null,
+    withdrawnAt: null,
+  });
   documents = Array.from({ length: 25 }, (_, i) => ({ id: `doc-${i + 1}`, organizationId: 'org-1', fileName: `source-${i + 1}.xlsx`, fileUrl: '', type: 'SPREADSHEET', status: i === 24 ? 'REVIEW_REQUIRED' : i === 23 ? 'EXTRACTION_FAILED' : 'IMPORTED', importedRecordCount: i === 23 ? 0 : i === 24 ? 3 : 1, createdAt: new Date(Date.UTC(2026, 0, 25 - i)).toISOString(), updatedAt: '2026-01-01' }));
   requests = []; failSecondPage = false; holdSecondPage = null;
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {

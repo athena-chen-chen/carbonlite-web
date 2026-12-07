@@ -9,6 +9,7 @@ import {
   uploadWorkflowNumberStyle,
   uploadActionStackStyle,
   primaryButtonStyle,
+  secondaryButtonStyle,
 } from '../../UploadPage.styles';
 
 type DocumentUploadPanelProps = {
@@ -18,8 +19,11 @@ type DocumentUploadPanelProps = {
   canUploadData: boolean;
   uploadAccept: string;
   uploadExtractInProgress: boolean;
+  automaticExtractionEnabled: boolean;
   fileInputRef: Ref<HTMLInputElement>;
   uploadDisabledReason?: string;
+  extractionDisabledReason?: string;
+  onUploadOnly: () => void | Promise<void>;
   onChooseFiles: () => void;
   onFileChange: (event: ChangeEvent<HTMLInputElement>) => void;
   onDragEnter: (event: DragEvent<HTMLDivElement>) => void;
@@ -36,8 +40,11 @@ export function DocumentUploadPanel({
   canUploadData,
   uploadAccept,
   uploadExtractInProgress,
+  automaticExtractionEnabled,
   fileInputRef,
   uploadDisabledReason,
+  extractionDisabledReason,
+  onUploadOnly,
   onChooseFiles,
   onFileChange,
   onDragEnter,
@@ -109,7 +116,10 @@ export function DocumentUploadPanel({
         ) : null}
 
         <div style={uploadWorkflowStyle} aria-label="Input data local steps">
-          {['Select source document', 'Extract activity data', 'Review parser results', 'Save rows for review'].map((step, index) => (
+          {(automaticExtractionEnabled
+            ? ['Select source document', 'Extract activity data', 'Review parser results', 'Save rows for review']
+            : ['Select source document', 'Upload source document', 'Use manual entry or spreadsheet import']
+          ).map((step, index) => (
             <div key={step} style={uploadWorkflowStepStyle}>
               <span style={uploadWorkflowNumberStyle}>{index + 1}</span>
               <span>{step}</span>
@@ -121,17 +131,29 @@ export function DocumentUploadPanel({
           <button
             type="button"
             onClick={onUploadAndExtract}
-            disabled={isProcessing || selectedFiles.length === 0 || !canUploadData}
-            style={primaryButtonStyle(isProcessing || selectedFiles.length === 0 || !canUploadData)}
+            disabled={isProcessing || selectedFiles.length === 0 || !canUploadData || !automaticExtractionEnabled}
+            style={primaryButtonStyle(isProcessing || selectedFiles.length === 0 || !canUploadData || !automaticExtractionEnabled)}
             title={
               !canUploadData
                 ? uploadDisabledReason
-                : selectedFiles.length === 0
-                ? 'Select a document before extracting data.'
-                : 'Upload the selected document and extract activity data.'
+                : extractionDisabledReason
+                ?? (selectedFiles.length === 0
+                  ? 'Select a document before extracting data.'
+                  : 'Upload the selected document and extract activity data.')
             }
+            aria-describedby={!automaticExtractionEnabled ? 'document-ai-availability' : undefined}
           >
-            {uploadExtractInProgress ? 'Extracting...' : 'Extract data'}
+            {uploadExtractInProgress && automaticExtractionEnabled ? 'Extracting...' : 'Extract data'}
+          </button>
+          <button
+            type="button"
+            onClick={onUploadOnly}
+            disabled={isProcessing || selectedFiles.length === 0 || !canUploadData}
+            style={automaticExtractionEnabled
+              ? { ...secondaryButtonStyle, opacity: isProcessing || selectedFiles.length === 0 || !canUploadData ? 0.5 : 1 }
+              : primaryButtonStyle(isProcessing || selectedFiles.length === 0 || !canUploadData)}
+          >
+            Upload document
           </button>
         </div>
       </div>

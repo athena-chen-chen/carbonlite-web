@@ -11,5 +11,5 @@ export type OrganizationAiStatus = {
 };
 
 export function getOrganizationAiStatus() {
-  return apiFetch<OrganizationAiStatus>('/ai-authorization/status');
+  return apiFetch<OrganizationAiStatus>('/ai-authorization/status', { cache: 'no-store' });
 }

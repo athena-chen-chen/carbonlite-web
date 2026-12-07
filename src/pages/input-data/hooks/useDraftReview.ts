@@ -55,6 +55,7 @@ type DraftReviewOptions = {
     onConfirmStarted: (ids: string[]) => void;
     onValidationIssue: (issue?: ImportValidationIssue) => void;
     onImportCompleted: (result: ImportCompletion) => Promise<void>;
+    onExtractionFailed?: (error: unknown) => void;
     onDocumentsExtracted: (documents: Array<{ id: string; fileName: string }>) => void;
   };
 };
@@ -707,6 +708,7 @@ export function useDraftReview({ documents, uploading, canImportData, canSetProv
       if (!isActiveReviewRequest(requestId)) return;
       updateDocumentStatuses(failedDocumentIds, failure.status);
       setError(failure.message);
+      events.onExtractionFailed?.(err);
     } finally {
       if (isActiveReviewRequest(requestId)) {
         setExtractingId(null);
