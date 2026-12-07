@@ -1,10 +1,12 @@
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import PrivacyPolicyPage from './PrivacyPolicyPage';
+import { RouteMetadataManager } from '../seo/RouteMetadataManager';
 
 function renderPrivacyPage() {
   return render(
     <MemoryRouter initialEntries={['/privacy']}>
+      <RouteMetadataManager />
       <Routes>
         <Route path="/privacy" element={<PrivacyPolicyPage />} />
       </Routes>
@@ -37,7 +39,7 @@ describe('PrivacyPolicyPage', () => {
     ).toBe('Privacy Policy for CarbonLite');
     expect(
       document.querySelector<HTMLLinkElement>('link[rel="canonical"]')?.href,
-    ).toBe('https://carbonliteapp.ca/privacy');
+    ).toBe('https://www.carbonliteapp.ca/privacy');
 
     unmount();
   });

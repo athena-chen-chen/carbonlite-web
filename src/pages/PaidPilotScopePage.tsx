@@ -1,5 +1,5 @@
 import jsPDF from 'jspdf';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getSupportEmail } from '../config/api';
 
@@ -211,10 +211,6 @@ export default function PaidPilotScopePage() {
   const supportEmail = getSupportEmail();
   const contactHref = useMemo(() => buildPaidPilotMailtoHref(supportEmail), [supportEmail]);
   const [consentAccepted, setConsentAccepted] = useState(false);
-
-  useEffect(() => {
-    document.title = 'CarbonLite Paid Pilot Scope';
-  }, []);
 
   return (
     <div style={pageStyle}>

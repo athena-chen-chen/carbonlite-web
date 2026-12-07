@@ -1,10 +1,5 @@
-import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { CARBONLITE_WORKFLOW } from '../constants/carbonliteWorkflow';
-
-const defaultTitle = 'CarbonLite | Emissions Data Readiness for SMEs';
-const defaultDescription =
-  'Turn invoices, utility bills, and spreadsheets into structured emissions data readiness and reporting workflows. CarbonLite helps SMEs and environmental consultants improve factor matching and calculation traceability.';
 
 const audiences = [
   'Sustainability consultants',
@@ -38,47 +33,6 @@ const approachItems = [
 ];
 
 export default function AboutPage() {
-  useEffect(() => {
-    const existingDescription = document.querySelector<HTMLMetaElement>(
-      'meta[name="description"]',
-    );
-    const description = existingDescription ?? document.createElement('meta');
-    const existingCanonical = document.querySelector<HTMLLinkElement>(
-      'link[rel="canonical"]',
-    );
-    const canonical = existingCanonical ?? document.createElement('link');
-
-    if (!existingDescription) {
-      description.name = 'description';
-      document.head.append(description);
-    }
-
-    if (!existingCanonical) {
-      canonical.rel = 'canonical';
-      document.head.append(canonical);
-    }
-
-    document.title = 'About CarbonLite | Emissions Data Readiness for SMEs';
-    description.content =
-      'Learn about CarbonLite, a Canadian-built emissions data readiness and reporting workflow tool for SMEs and environmental consultants.';
-    canonical.href = 'https://carbonliteapp.ca/about';
-
-    return () => {
-      document.title = defaultTitle;
-      if (existingDescription) {
-        description.content = defaultDescription;
-      } else {
-        description.remove();
-      }
-
-      if (existingCanonical) {
-        canonical.href = 'https://carbonliteapp.ca/';
-      } else {
-        canonical.remove();
-      }
-    };
-  }, []);
-
   return (
     <div className="min-h-screen bg-[linear-gradient(180deg,#f8fafc_0%,#ffffff_28%,#f0fdf4_100%)] text-slate-900">
       <header className="border-b border-slate-200 bg-white/90 backdrop-blur">

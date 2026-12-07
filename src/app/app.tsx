@@ -25,6 +25,7 @@ import { AdminRoute } from '../auth/AdminRoute';
 import { PilotReviewInstructionsRoute } from '../auth/PilotReviewInstructionsRoute';
 import { AnalyticsRouteTracker } from '../components/AnalyticsRouteTracker';
 import { GA4RouteTracker } from '../components/GA4RouteTracker';
+import { RouteMetadataManager } from '../seo/RouteMetadataManager';
 import PrivacyPolicyPage from '../pages/PrivacyPolicyPage';
 import TermsOfUsePage from '../pages/TermsOfUsePage';
 import AboutPage from '../pages/AboutPage';
@@ -59,6 +60,7 @@ export default function App() {
       <SentryRouteContext />
       <AnalyticsRouteTracker />
       <GA4RouteTracker />
+      <RouteMetadataManager />
       <Routes>
         <Route path="/" element={<CarbonLiteLandingPage />} />
         <Route path="/pilot" element={<PilotPage />} />

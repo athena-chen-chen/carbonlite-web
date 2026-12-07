@@ -1,10 +1,12 @@
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import AboutPage from './AboutPage';
+import { RouteMetadataManager } from '../seo/RouteMetadataManager';
 
 function renderAboutPage() {
   return render(
     <MemoryRouter initialEntries={['/about']}>
+      <RouteMetadataManager />
       <Routes>
         <Route path="/about" element={<AboutPage />} />
       </Routes>
@@ -35,16 +37,16 @@ describe('AboutPage', () => {
     const { unmount } = renderAboutPage();
 
     expect(document.title).toBe(
-      'About CarbonLite | Emissions Data Readiness for SMEs',
+      'About CarbonLite | Carbon Accounting Software for SMEs',
     );
     expect(
       document.querySelector<HTMLMetaElement>('meta[name="description"]')?.content,
     ).toBe(
-      'Learn about CarbonLite, a Canadian-built emissions data readiness and reporting workflow tool for SMEs and environmental consultants.',
+      'CarbonLite is Canadian-built carbon accounting software that helps SMEs and sustainability consultants prepare traceable, review-ready emissions data.',
     );
     expect(
       document.querySelector<HTMLLinkElement>('link[rel="canonical"]')?.href,
-    ).toBe('https://carbonliteapp.ca/about');
+    ).toBe('https://www.carbonliteapp.ca/about');
 
     unmount();
   });

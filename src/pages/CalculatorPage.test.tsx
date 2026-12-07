@@ -64,14 +64,14 @@ describe('public calculator UX and privacy', () => {
   });
   it('links to existing public destinations without leaking estimates', () => {
     page(); valid();
-    expect(screen.getByRole('link', { name: 'Request a Paid Pilot' }).getAttribute('href')).toBe('/pilot');
+    expect(screen.getByRole('link', { name: 'Request a Demo' }).getAttribute('href')).toBe('/pilot');
     expect(screen.getByRole('link', { name: 'See How CarbonLite Works' }).getAttribute('href')).toBe('/#workflow');
   });
   it('mounts the real public route without login or a backend request', () => {
     const fetch = vi.spyOn(window, 'fetch').mockRejectedValue(new Error('Network forbidden'));
     window.history.replaceState(null, '', '/calculator');
     render(<App />);
-    expect(screen.getByRole('heading', { name: /clearer first look/ })).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 1, name: 'Free carbon emissions calculator for Canadian businesses' })).toBeTruthy();
     expect(screen.queryByLabelText(/password/i)).toBeNull();
     expect(fetch).not.toHaveBeenCalled();
   });

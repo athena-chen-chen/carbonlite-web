@@ -1,5 +1,5 @@
 
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
 import { trackEvent } from '../services/ga4.service';
 import { USER_WORKFLOW } from '../constants/userWorkflow';
@@ -39,19 +39,20 @@ const outcomes = [
   { title: 'Keep every result traceable', text: 'See the source, factor, and calculation behind each emissions result.' },
 ];
 const audiences = [
-  { id: 'for-smes', title: 'Canadian SMEs', text: 'Organize utility, fuel, travel, and operational data without building a complex emissions-management system.' },
-  { id: 'for-consultants', title: 'Sustainability consultants', text: 'Spend less time cleaning client source data and more time reviewing assumptions, factors, and results.' },
+  { id: 'for-smes', title: 'Carbon accounting for Canadian SMEs', text: 'Organize utility, fuel, travel, and operational data without building a complex emissions-management system.' },
+  { id: 'for-consultants', title: 'Carbon accounting software for sustainability consultants', text: 'Spend less time cleaning client source data and more time reviewing assumptions, factors, and results.' },
 ];
+// Inline colour: the global `a { color: inherit }` rule is unlayered and outranks Tailwind's text-white on links.
+const primaryLinkStyle = { color: 'white' } as const;
 const primaryButtonClass = 'rounded-xl bg-emerald-700 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-emerald-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-emerald-700';
 const secondaryButtonClass = 'rounded-xl border border-slate-300 bg-white px-5 py-2.5 text-sm font-semibold text-slate-700 transition hover:border-emerald-700 hover:text-emerald-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-emerald-700';
 
 export default function CarbonLiteLandingPage() {
-  const navigate = useNavigate();
   const { isAuthenticated } = useAuth();
-
-  function openProduct() {
-    navigate(isAuthenticated ? '/upload' : '/login');
-  }
+  // Crawlable links that keep the previous button destinations.
+  const productHref = isAuthenticated ? '/upload' : '/login';
+  const primaryHref = isAuthenticated ? productHref : '/pilot';
+  const primaryLabel = isAuthenticated ? 'Open CarbonLite' : 'Request a Demo';
 
   return (
     <div className="min-h-screen bg-[linear-gradient(180deg,#f8fafc_0%,#ffffff_35%,#f8fafc_100%)] text-slate-900">
@@ -70,11 +71,11 @@ export default function CarbonLiteLandingPage() {
           <div className="flex flex-wrap items-center gap-3">
             <Link to="/calculator" className="font-semibold text-emerald-800 hover:text-emerald-950">Free Calculator</Link>
             {isAuthenticated ? (
-              <button type="button" onClick={openProduct} className={primaryButtonClass}>Open CarbonLite</button>
+              <Link to={productHref} className={primaryButtonClass} style={primaryLinkStyle}>Open CarbonLite</Link>
             ) : (
               <>
-                <button type="button" onClick={openProduct} className={secondaryButtonClass}>Sign In</button>
-                <button type="button" onClick={() => navigate('/pilot')} className={primaryButtonClass}>Request Pilot Access</button>
+                <Link to={productHref} className={secondaryButtonClass}>Sign In</Link>
+                <Link to="/pilot" className={primaryButtonClass} style={primaryLinkStyle}>Request a Demo</Link>
               </>
             )}
           </div>
@@ -84,17 +85,15 @@ export default function CarbonLiteLandingPage() {
       <main>
         <section aria-labelledby="hero-title" className="border-b border-slate-200">
           <div className="mx-auto max-w-6xl px-5 py-14 lg:py-16">
-            <p className="text-sm font-semibold text-emerald-800">For Canadian SMEs and sustainability consultants</p>
-            <h1 id="hero-title" className="mt-5 max-w-4xl text-[2.2rem] font-black leading-[1.1] tracking-tight text-slate-950 md:text-[2.8rem] lg:text-[3.25rem]">
+            <h1 className="text-sm font-semibold text-emerald-800">Carbon accounting software for Canadian SMEs and sustainability consultants</h1>
+            <p id="hero-title" className="mt-5 max-w-4xl text-[2.2rem] font-black leading-[1.1] tracking-tight text-slate-950 md:text-[2.8rem] lg:text-[3.25rem]">
               Turn bills, invoices, and spreadsheets into review-ready emissions data.
-            </h1>
+            </p>
             <p className="mt-5 max-w-2xl text-base leading-7 text-slate-600 md:text-lg">
-              Organize source data, resolve missing information, apply traceable emission factors, and prepare a review-ready emissions package.
+              Organize source data, resolve missing information, apply traceable emission factors, and prepare a review-ready emissions package with Scope 1 and Scope 2 totals.
             </p>
             <div className="mt-7 flex flex-wrap gap-3">
-              <button type="button" onClick={() => isAuthenticated ? openProduct() : navigate('/pilot')} className={primaryButtonClass}>
-                {isAuthenticated ? 'Open CarbonLite' : 'Request Pilot Access'}
-              </button>
+              <Link to={primaryHref} className={primaryButtonClass} style={primaryLinkStyle}>{primaryLabel}</Link>
               <a href="#demo-video" onClick={() => trackEvent('DEMO_VIDEO_VIEWED', { video_name: 'CarbonLite demo', source: 'hero' })} className={secondaryButtonClass}>Watch Demo</a>
             </div>
           </div>
@@ -177,7 +176,7 @@ export default function CarbonLiteLandingPage() {
               <div className="rounded-3xl border border-slate-200 bg-slate-50 p-5">
                 <h3 className="text-lg font-bold">Share the review package</h3>
                 <ul className="mt-3 grid gap-2 text-sm text-slate-600">
-                  {['Executive Summary', 'Technical Emissions Report', 'CSV export'].map((item) => <li key={item}>{item}</li>)}
+                  {['Executive Summary', 'Technical Emissions Report', 'Scope 1 and Scope 2 totals', 'CSV export'].map((item) => <li key={item}>{item}</li>)}
                 </ul>
               </div>
             </div>
@@ -191,10 +190,9 @@ export default function CarbonLiteLandingPage() {
               <h2 id="start-title" className="text-2xl font-black md:text-3xl">Try CarbonLite with your own source data</h2>
               <p className="mt-3 text-sm leading-6 text-slate-300">Start with the bills, invoices, and spreadsheets you already have.</p>
               <div className="mt-6 flex flex-wrap items-center gap-4">
-                <button type="button" onClick={() => isAuthenticated ? openProduct() : navigate('/pilot')} className={primaryButtonClass}>
-                  {isAuthenticated ? 'Open CarbonLite' : 'Request Pilot Access'}
-                </button>
-                {isAuthenticated ? <button type="button" onClick={() => navigate('/pilot')} className="text-sm font-semibold text-slate-200 underline underline-offset-4 hover:text-white">Request Pilot Access</button> : null}
+                <Link to={primaryHref} className={primaryButtonClass} style={primaryLinkStyle}>{primaryLabel}</Link>
+                {isAuthenticated ? <Link to="/pilot" className="text-sm font-semibold text-slate-200 underline underline-offset-4 hover:text-white">Request a Demo</Link> : null}
+                <Link to="/calculator" className="text-sm font-semibold text-slate-200 underline underline-offset-4 hover:text-white">Try the free emissions calculator</Link>
               </div>
             </div>
           </div>

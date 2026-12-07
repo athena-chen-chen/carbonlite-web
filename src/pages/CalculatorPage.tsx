@@ -30,9 +30,9 @@ export default function CalculatorPage() {
         </div>
       </header>
       <main className="mx-auto max-w-6xl px-5 py-10 md:py-14">
-        <p className="text-xs font-bold uppercase tracking-[0.16em] text-emerald-800">Free · Canadian small businesses</p>
-        <h1 className="mt-4 max-w-3xl text-4xl font-black leading-tight tracking-tight md:text-5xl">A clearer first look at your carbon footprint.</h1>
-        <p className="mt-5 max-w-2xl text-base leading-7 text-slate-600">Turn annual energy and fuel use into a simplified emissions estimate. No account, uploads or email required.</p>
+        <p className="text-xs font-bold uppercase tracking-[0.16em] text-emerald-800">Scope 1 and Scope 2 estimate · Canadian small businesses</p>
+        <h1 className="mt-4 max-w-3xl text-4xl font-black leading-tight tracking-tight md:text-5xl">Free carbon emissions calculator for Canadian businesses</h1>
+        <p className="mt-5 max-w-2xl text-base leading-7 text-slate-600">A clearer first look at your carbon footprint: turn annual electricity, natural gas, gasoline and diesel use into a simplified emissions estimate. No account, uploads or email required.</p>
         <p className="mt-3 text-sm font-medium text-emerald-800">Calculated in your browser. Your inputs are not submitted to our server or analytics.</p>
         <div className="mt-9 grid min-w-0 gap-7 lg:grid-cols-2 lg:items-start">
           <section aria-labelledby="inputs-heading" className="min-w-0 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
@@ -78,7 +78,7 @@ export default function CalculatorPage() {
                 <p className="mt-3 text-xs leading-5 text-emerald-200">Rounded for display. Percentages may not add to exactly 100%. This is not a complete Scope 1/2/3 inventory or a certified report.</p>
               </>}
             </section>
-            {estimate && <section aria-labelledby="pilot-cta" className="rounded-3xl border border-emerald-200 bg-white p-6 sm:p-7"><h2 id="pilot-cta" className="text-xl font-bold leading-7">Turn your estimate into a traceable carbon emissions report.</h2><p className="mt-3 text-sm leading-6 text-slate-600">Organize source data, review assumptions and build a report with CarbonLite.</p><div className="mt-5 flex flex-col gap-3"><Link to="/pilot" style={{ color: 'white' }} className="rounded-xl bg-emerald-800 px-5 py-3 text-center text-sm font-bold text-white hover:bg-emerald-900">Request a Paid Pilot</Link><Link to="/#workflow" className="rounded-xl border border-slate-300 px-5 py-3 text-center text-sm font-semibold hover:border-emerald-700">See How CarbonLite Works</Link></div><p className="mt-3 text-xs text-slate-500">Your estimate is not attached to either link.</p></section>}
+            {estimate && <section aria-labelledby="pilot-cta" className="rounded-3xl border border-emerald-200 bg-white p-6 sm:p-7"><h2 id="pilot-cta" className="text-xl font-bold leading-7">Turn your estimate into a traceable carbon emissions report.</h2><p className="mt-3 text-sm leading-6 text-slate-600">Organize source data, review assumptions and build a report with CarbonLite.</p><div className="mt-5 flex flex-col gap-3"><Link to="/pilot" style={{ color: 'white' }} className="rounded-xl bg-emerald-800 px-5 py-3 text-center text-sm font-bold text-white hover:bg-emerald-900">Request a Demo</Link><Link to="/#workflow" className="rounded-xl border border-slate-300 px-5 py-3 text-center text-sm font-semibold hover:border-emerald-700">See How CarbonLite Works</Link></div><p className="mt-3 text-xs text-slate-500">Your estimate is not attached to either link.</p></section>}
           </div>
         </div>
         <section aria-labelledby="methodology-heading" className="mt-8 rounded-3xl border border-slate-200 bg-white p-5 sm:p-7">

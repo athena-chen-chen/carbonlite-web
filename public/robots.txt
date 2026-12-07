@@ -1,17 +1,8 @@
+# Indexing is controlled per page with <meta name="robots">. Non-public and
+# application routes are marked noindex and require authentication; robots.txt
+# is not an access-control mechanism, so those routes are not disallowed here
+# (a disallow would stop crawlers from seeing the noindex directive).
 User-agent: *
 Allow: /
 
-Disallow: /upload
-Disallow: /data-records
-Disallow: /activity-data
-Disallow: /conversion-factors
-Disallow: /metrics
-Disallow: /metrics-summary
-Disallow: /reports
-Disallow: /reporting
-Disallow: /feedback
-Disallow: /activity
-Disallow: /user-activity
-Disallow: /audit-log
-
-Sitemap: https://carbonliteapp.ca/sitemap.xml
+Sitemap: https://www.carbonliteapp.ca/sitemap.xml
