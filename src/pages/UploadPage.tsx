@@ -27,6 +27,7 @@ import {
   canUploadFiles,
   getAccountType,
   isPilotReviewer,
+  isPlatformAdmin,
 } from '../utils/permissions';
 import {
   getCurrentUser,
@@ -50,7 +51,7 @@ import {
 } from '../constants/routes';
 import { queryClient } from '../queryClient';
 import { getOrganizationAiStatus, type OrganizationAiStatus } from '../services/aiAuthorization';
-import { getAiUnavailableMessage, getExtractionIssue } from './input-data/domain/extractionAvailability';
+import { getAiUnavailableDetail, getAiUnavailableMessage, getExtractionIssue } from './input-data/domain/extractionAvailability';
 import {
   readOnlyNoticeStyle,
   sampleBannerStyle,
@@ -284,6 +285,12 @@ export function UploadPage() {
     organizationId: string | null;
     status: OrganizationAiStatus | null;
   } | null>(null);
+  const [aiCheck, setAiCheck] = useState<{
+    organizationId: string;
+    checking: boolean;
+    checkedAt: Date | null;
+    failed: boolean;
+  } | null>(null);
   const extractionActionPending = useRef(false);
   const [checkingExtraction, setCheckingExtraction] = useState(false);
   const currentUser = getCurrentUser();
@@ -295,6 +302,11 @@ export function UploadPage() {
   const extractionDisabledReason = currentAiAvailability
     ? getAiUnavailableMessage(currentAiAvailability.status)
     : 'Checking organization AI authorization…';
+  const extractionDisabledDetail = currentAiAvailability
+    ? getAiUnavailableDetail(currentAiAvailability.status, { platformAdmin: isPlatformAdmin(currentUser) })
+    : null;
+  const currentAiCheck = aiCheck?.organizationId === organizationId ? aiCheck : null;
+  const checkingAiAvailability = currentAiCheck?.checking === true;
   const canUploadData = canUploadFiles(currentUser);
   const canImportData = canImportDraftRows(currentUser);
   const canDeleteDocuments = canImportData;
@@ -724,6 +736,20 @@ export function UploadPage() {
     if (getOrganizationId(getCurrentUser()) !== organizationId) return null;
     setAiAvailability({ organizationId, status });
     return status;
+  }
+
+  // Manual re-check from the availability notice. It must visibly confirm the outcome:
+  // an unchanged answer otherwise looks like a button that does nothing.
+  async function checkAiAvailabilityNow() {
+    if (!organizationId || checkingAiAvailability) return;
+    setAiCheck({ organizationId, checking: true, checkedAt: null, failed: false });
+    const status = await refreshAiAvailability();
+    if (getOrganizationId(getCurrentUser()) !== organizationId) return;
+    setAiCheck({ organizationId, checking: false, checkedAt: new Date(), failed: status === null });
+    if (status?.enabled === true) {
+      setError(null);
+      setSuccessMessage('AI document extraction is now available for this organization.');
+    }
   }
 
   async function verifyExtractionAvailability() {
@@ -1346,12 +1372,31 @@ export function UploadPage() {
       {!pilotReviewerReadOnly && activeInputMethod === 'documents' ? (
       <>
         {!automaticDocumentExtractionEnabled ? (
-          <div id="document-ai-availability" style={{ ...dataHandlingNoticeStyle, ...errorStyle, marginBottom: 20 }} role="status">
-            <strong>{extractionDisabledReason}</strong>
+          <div
+            id="document-ai-availability"
+            style={{ ...dataHandlingNoticeStyle, ...errorStyle, marginBottom: 20 }}
+            role="status"
+            aria-labelledby="document-ai-availability-title"
+          >
+            <strong id="document-ai-availability-title">{extractionDisabledReason}</strong>
+            {extractionDisabledDetail ? <span>{extractionDisabledDetail}</span> : null}
             <span>Manual entry and spreadsheet import remain available.</span>
+            {currentAiCheck?.checkedAt && !checkingAiAvailability ? (
+              <span>
+                {`Checked at ${currentAiCheck.checkedAt.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}. ${
+                  currentAiCheck.failed ? 'The check did not complete.' : 'Still not available.'
+                }`}
+              </span>
+            ) : null}
             {currentAiAvailability ? (
-              <button type="button" style={secondaryButtonStyle} disabled={isProcessing} onClick={() => void refreshAiAvailability()}>
-                Check AI availability
+              <button
+                type="button"
+                style={secondaryButtonStyle}
+                disabled={isProcessing || checkingAiAvailability}
+                aria-busy={checkingAiAvailability}
+                onClick={() => void checkAiAvailabilityNow()}
+              >
+                {checkingAiAvailability ? 'Checking…' : 'Check AI availability'}
               </button>
             ) : null}
           </div>

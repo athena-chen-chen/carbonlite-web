@@ -91,8 +91,43 @@ export type CarbonLiteApiState = {
   factorCreateRequests: number;
   factorDeleteRequests: number;
   unexpectedRequests: string[];
+  // Organization AI authorization, as GET /ai-authorization/status returns it.
+  // Answers in aiStatusQueue are used first, one per request, then aiStatus.
+  aiStatus: TestAiStatus;
+  aiStatusQueue: TestAiStatus[];
+  aiStatusRequests: number;
   releaseExtraction: () => void;
   extractionResponseGate: Promise<void>;
+};
+
+export type TestAiStatus = {
+  enabled: boolean;
+  status: 'NOT_CONFIGURED' | 'DISABLED' | 'ENABLED' | 'WITHDRAWN';
+  provider: 'OPENAI';
+  processingScope: 'DOCUMENT_EXTRACTION';
+  effectiveAt: string | null;
+  expiresAt: string | null;
+  withdrawnAt: string | null;
+};
+
+export const AI_STATUS_ENABLED: TestAiStatus = {
+  enabled: true,
+  status: 'ENABLED',
+  provider: 'OPENAI',
+  processingScope: 'DOCUMENT_EXTRACTION',
+  effectiveAt: '2026-11-11T00:00:00.000Z',
+  expiresAt: null,
+  withdrawnAt: null,
+};
+
+export const AI_STATUS_NOT_CONFIGURED: TestAiStatus = {
+  enabled: false,
+  status: 'NOT_CONFIGURED',
+  provider: 'OPENAI',
+  processingScope: 'DOCUMENT_EXTRACTION',
+  effectiveAt: null,
+  expiresAt: null,
+  withdrawnAt: null,
 };
 
 export function createCarbonLiteApiState(): CarbonLiteApiState {
@@ -118,6 +153,9 @@ export function createCarbonLiteApiState(): CarbonLiteApiState {
     factorCreateRequests: 0,
     factorDeleteRequests: 0,
     unexpectedRequests: [],
+    aiStatus: AI_STATUS_ENABLED,
+    aiStatusQueue: [],
+    aiStatusRequests: 0,
     releaseExtraction,
     extractionResponseGate,
   };
@@ -147,6 +185,12 @@ export async function installCarbonLiteApiMock(
       const workflowNames = new Set(['DOCUMENT_UPLOADED', 'ACTIVITY_RECORD_IMPORTED', 'REPORT_GENERATED', 'REPORT_EXPORTED_PDF', 'REPORT_EXPORTED_CSV']);
       const items = state.workflowEvents.filter((event) => event.organizationId === 'organization-1' && (path !== '/activity-events/workflow' || workflowNames.has(event.eventName))).sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
       await fulfillJson(route, paginated(items));
+      return;
+    }
+
+    if (method === 'GET' && path === '/ai-authorization/status') {
+      state.aiStatusRequests += 1;
+      await fulfillJson(route, state.aiStatusQueue.shift() ?? state.aiStatus);
       return;
     }
 

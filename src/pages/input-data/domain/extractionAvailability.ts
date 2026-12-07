@@ -1,15 +1,55 @@
 import type { OrganizationAiStatus } from '../../../services/aiAuthorization';
 import { ApiError } from '../../../services/api';
 
+function isWithdrawn(status: OrganizationAiStatus) {
+  return status.status === 'WITHDRAWN' || Boolean(status.withdrawnAt);
+}
+
+function isExpired(status: OrganizationAiStatus) {
+  return Boolean(status.expiresAt && Date.parse(status.expiresAt) <= Date.now());
+}
+
 export function getAiUnavailableMessage(status: OrganizationAiStatus | null) {
   if (!status) return 'AI authorization could not be checked. Check your connection and try again.';
-  if (status.status === 'WITHDRAWN' || status.withdrawnAt) {
+  if (isWithdrawn(status)) {
     return 'AI document extraction authorization was withdrawn for this organization.';
   }
-  if (status.expiresAt && Date.parse(status.expiresAt) <= Date.now()) {
+  if (isExpired(status)) {
     return 'AI document extraction authorization has expired for this organization.';
   }
+  // The backend reports the recorded status separately from whether it is valid now
+  // (active customer organization, complete evidence, effective date reached).
+  if (status.status === 'ENABLED') {
+    return 'AI document extraction is not active for this organization yet.';
+  }
   return 'AI document extraction is not enabled for this organization.';
+}
+
+// Explains why AI is unavailable and who can change it. Re-checking cannot change any of
+// these outcomes without an administrator recording or updating the authorization.
+export function getAiUnavailableDetail(
+  status: OrganizationAiStatus | null,
+  viewer: { platformAdmin: boolean },
+) {
+  if (!status || status.enabled) return null;
+  const nextStep = viewer.platformAdmin
+    ? 'Platform administrators can review it under Admin → Pilot reviewers.'
+    : 'Contact your CarbonLite administrator.';
+  if (isWithdrawn(status) || isExpired(status)) {
+    return `A new authorization is needed before documents can be extracted. ${nextStep}`;
+  }
+  if (status.status === 'ENABLED') {
+    const effectiveAt = status.effectiveAt ? Date.parse(status.effectiveAt) : Number.NaN;
+    if (Number.isFinite(effectiveAt) && effectiveAt > Date.now()) {
+      const date = new Date(effectiveAt).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
+      return `The recorded authorization takes effect on ${date}. ${nextStep}`;
+    }
+    return `An authorization is recorded, but it is not active. The organization must be an active customer with a complete authorization. ${nextStep}`;
+  }
+  if (status.status === 'DISABLED') {
+    return `AI extraction is turned off for this organization. ${nextStep}`;
+  }
+  return `AI extraction has not been set up for this organization. ${nextStep}`;
 }
 
 export function getExtractionIssue(error: unknown) {
