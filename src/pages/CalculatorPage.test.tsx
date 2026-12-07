@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import CalculatorPage from './CalculatorPage';
 import App from '../app/app';
@@ -27,14 +27,40 @@ describe('public calculator UX and privacy', () => {
     expect(screen.getByTestId('calculator-total').textContent).toContain('4.38');
     expect(screen.getByText('Alberta · 2026 · annual estimate')).toBeTruthy();
     expect(screen.getByText('Largest contributor:')).toBeTruthy();
-    expect(screen.getByText(/Table 5.3/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: /ECCC Emission Factors and Reference Values/ }).getAttribute('href')).toContain('canada.ca');
     expect(screen.getByRole('link', { name: /Québec GHG/ }).getAttribute('href')).toContain('#page=28');
+    expect(screen.getByRole('link', { name: /IPCC AR5 GWP/ })).toBeTruthy();
+  });
+  it('shows the estimate disclaimer, limitations, privacy disclosure and policy links', () => {
+    page();
+    expect(screen.queryByRole('heading', { name: 'What’s behind the numbers?' })).toBeNull();
+    expect(screen.getByText(/not intended for legal, regulatory reporting or certification purposes/)).toBeTruthy();
+    expect(screen.getByText(/informational purposes and preliminary assessment only/)).toBeTruthy();
+    expect(screen.getByText(/Upstream emissions, other sources, offsets/)).toBeTruthy();
+    expect(screen.queryByText(/registration|certified accuracy|guarantee/i)).toBeNull();
+    expect(screen.getByText('Calculated in your browser. Your inputs are not submitted to our server or analytics.')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Privacy' }).getAttribute('href')).toBe('/privacy');
+    expect(screen.getByRole('link', { name: 'Terms' }).getAttribute('href')).toBe('/terms');
+  });
+  it('navigates back to the homepage with the keyboard', async () => {
+    render(
+      <MemoryRouter initialEntries={['/calculator']}>
+        <Routes>
+          <Route path="/calculator" element={<CalculatorPage />} />
+          <Route path="/" element={<h1>CarbonLite homepage</h1>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    const home = screen.getByRole('link', { name: 'Back to Home' });
+    expect(home.getAttribute('href')).toBe('/');
+    home.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(screen.getByRole('heading', { name: 'CarbonLite homepage' })).toBeTruthy();
   });
   it('changes year labels and factors without stale output', () => {
     page(); valid();
     fireEvent.change(screen.getByLabelText('Reporting year'), { target: { value: '2025' } });
     expect(screen.queryByTestId('calculator-total')).toBeNull();
-    expect(screen.getByText(/Table 5.2/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Calculate my estimate' }));
     expect(screen.getByTestId('calculator-total').textContent).toContain('4.9');
     expect(screen.getByText('Alberta · 2025 · annual estimate')).toBeTruthy();
@@ -66,6 +92,16 @@ describe('public calculator UX and privacy', () => {
     page(); valid();
     expect(screen.getByRole('link', { name: 'Request a Demo' }).getAttribute('href')).toBe('/pilot');
     expect(screen.getByRole('link', { name: 'See How CarbonLite Works' }).getAttribute('href')).toBe('/#workflow');
+    expect(screen.getByText(/Explore the full CarbonLite platform/)).toBeTruthy();
+    expect(screen.queryByText(/Paid Pilot/)).toBeNull();
+  });
+  it('links the real public homepage to the calculator and back', async () => {
+    window.history.replaceState(null, '', '/');
+    render(<App />);
+    await userEvent.click(screen.getAllByRole('link', { name: 'Free Calculator' })[0]);
+    expect(screen.getByRole('heading', { level: 1, name: 'Free carbon emissions calculator for Canadian businesses' })).toBeTruthy();
+    await userEvent.click(screen.getByRole('link', { name: 'Back to Home' }));
+    expect(screen.getAllByRole('link', { name: 'Free Calculator' }).length).toBeGreaterThan(0);
   });
   it('mounts the real public route without login or a backend request', () => {
     const fetch = vi.spyOn(window, 'fetch').mockRejectedValue(new Error('Network forbidden'));
