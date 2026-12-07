@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { MemoryRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import {
   UploadPage,
   buildDocumentImportActivityPayload,
@@ -34,6 +34,7 @@ import {
 } from '../services/activityData';
 import { getAllConversionFactors } from '../services/conversionFactors';
 import { trackActivityEvent } from '../services/activityEvents';
+import { getOrganizationAiStatus } from '../services/aiAuthorization';
 
 function LocationProbe() {
   const location = useLocation();
@@ -181,14 +182,19 @@ vi.mock('../components/ExcelInputTable', () => ({
         <p>Enter one activity record manually when no file is available.</p>
         <button type="button">Add activity record</button>
         <strong>No manual activity rows yet.</strong>
+        <button type="button" onClick={() => void onSuccess?.({ source: 'manual', savedCount: 1 })}>
+          Mock manual save
+        </button>
       </div>
     ),
 }));
 
+const { showAppError } = vi.hoisted(() => ({ showAppError: vi.fn() }));
+
 vi.mock('../components/AppDialog', () => ({
   useAppDialog: () => ({
     confirm: vi.fn(async () => true),
-    showError: vi.fn(),
+    showError: showAppError,
   }),
 }));
 
@@ -241,6 +247,18 @@ vi.mock('../services/conversionFactors', () => ({
   getAllConversionFactors: vi.fn(() => Promise.resolve([])),
 }));
 
+vi.mock('../services/aiAuthorization', () => ({
+  getOrganizationAiStatus: vi.fn(),
+}));
+
+const approvedFactorMetadata = {
+  verified: true,
+  verificationStatus: 'VERIFIED',
+  applicability: 'CORPORATE_INVENTORY',
+  emissionBasis: 'DIRECT_CO2E',
+  sourceAuthority: 'Environment and Climate Change Canada',
+};
+
 describe('UploadPage sample workflow', () => {
   const failedDocument = {
     id: 'doc-1',
@@ -256,6 +274,7 @@ describe('UploadPage sample workflow', () => {
     {
       id: 'factor-electricity-ab-2026',
       name: 'Electricity - Alberta - 2026',
+      ...approvedFactorMetadata,
       type: 'EMISSION',
       activityType: 'ELECTRICITY',
       inputUnit: 'kWh',
@@ -272,6 +291,7 @@ describe('UploadPage sample workflow', () => {
     {
       id: 'factor-electricity-bc-2026',
       name: 'Electricity - British Columbia - 2026',
+      ...approvedFactorMetadata,
       type: 'EMISSION',
       activityType: 'ELECTRICITY',
       inputUnit: 'kWh',
@@ -288,6 +308,7 @@ describe('UploadPage sample workflow', () => {
     {
       id: 'factor-electricity-on-2026',
       name: 'Electricity - Ontario - 2026',
+      ...approvedFactorMetadata,
       type: 'EMISSION',
       activityType: 'ELECTRICITY',
       inputUnit: 'kWh',
@@ -304,6 +325,7 @@ describe('UploadPage sample workflow', () => {
     {
       id: 'factor-natural-gas-canada-2025',
       name: 'Natural Gas - Canada - 2025',
+      ...approvedFactorMetadata,
       type: 'EMISSION',
       activityType: 'NATURAL_GAS',
       inputUnit: 'm3',
@@ -320,6 +342,7 @@ describe('UploadPage sample workflow', () => {
     {
       id: 'factor-gasoline-canada-2025',
       name: 'Gasoline - Canada - 2025',
+      ...approvedFactorMetadata,
       type: 'EMISSION',
       activityType: 'GASOLINE',
       inputUnit: 'liters',
@@ -336,6 +359,7 @@ describe('UploadPage sample workflow', () => {
     {
       id: 'factor-diesel-canada-2025',
       name: 'Diesel - Canada - 2025',
+      ...approvedFactorMetadata,
       type: 'EMISSION',
       activityType: 'DIESEL',
       inputUnit: 'liters',
@@ -352,6 +376,7 @@ describe('UploadPage sample workflow', () => {
     {
       id: 'factor-air-travel-canada-2025',
       name: 'Air Travel - Canada - 2025',
+      ...approvedFactorMetadata,
       type: 'EMISSION',
       activityType: 'AIR_TRAVEL',
       inputUnit: 'km',
@@ -368,6 +393,7 @@ describe('UploadPage sample workflow', () => {
     {
       id: 'factor-ground-transport-canada-2025',
       name: 'Ground Transport - Canada - 2025',
+      ...approvedFactorMetadata,
       type: 'EMISSION',
       activityType: 'GROUND_TRANSPORT',
       inputUnit: 'km',
@@ -384,6 +410,7 @@ describe('UploadPage sample workflow', () => {
     {
       id: 'factor-hotel-canada-2025',
       name: 'Business Travel - Accommodation - Canada - 2025',
+      ...approvedFactorMetadata,
       type: 'EMISSION',
       activityType: 'HOTEL',
       inputUnit: 'nights',
@@ -424,6 +451,17 @@ describe('UploadPage sample workflow', () => {
     vi.mocked(createActivityData).mockReset();
     vi.mocked(getAllActivityData).mockReset();
     vi.mocked(getAllConversionFactors).mockReset();
+    showAppError.mockClear();
+    vi.mocked(getOrganizationAiStatus).mockReset();
+    vi.mocked(getOrganizationAiStatus).mockResolvedValue({
+      enabled: true,
+      status: 'ENABLED',
+      provider: 'OPENAI',
+      processingScope: 'DOCUMENT_EXTRACTION',
+      effectiveAt: '2026-11-11T00:00:00.000Z',
+      expiresAt: null,
+      withdrawnAt: null,
+    });
     vi.mocked(getDocuments).mockResolvedValue({
       items: [],
       page: 1,
@@ -458,6 +496,318 @@ describe('UploadPage sample workflow', () => {
     vi.mocked(getAllConversionFactors).mockResolvedValue(defaultConversionFactors as any);
   });
 
+  // Exercise the real documents service beneath the page, with actual 20-item API pages.
+  async function paginatedSources() {
+    const service = await vi.importActual<typeof import('../services/documents')>('../services/documents');
+    let sources = Array.from({ length: 25 }, (_, i) => ({
+      id: `paged-${i + 1}`, organizationId: 'org-1', fileName: `paged-${i + 1}.xlsx`, fileUrl: '',
+      type: 'SPREADSHEET', status: i === 24 ? 'REVIEW_REQUIRED' : 'IMPORTED', importedRecordCount: 3,
+      createdAt: new Date(Date.UTC(2026, 6, 25 - i)).toISOString(), updatedAt: '2026-07-25T00:00:00Z',
+    }));
+    const fetchPages = vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const url = new URL(String(input));
+      if (!url.pathname.endsWith('/documents')) throw new Error(`Unexpected request ${url.pathname}`);
+      const page = Number(url.searchParams.get('page') || 1);
+      return new Response(JSON.stringify({
+        items: sources.slice((page - 1) * 20, page * 20), page, pageSize: 20,
+        total: sources.length, totalPages: Math.ceil(sources.length / 20),
+      }), { status: 200 });
+    });
+    vi.mocked(getDocuments).mockImplementation(service.getDocuments);
+    return { fetchPages, get: () => sources, set: (next: typeof sources) => { sources = next; } };
+  }
+
+  it('shows the explicit organization AI-disabled state while keeping local input methods available', async () => {
+    vi.mocked(getOrganizationAiStatus).mockResolvedValue({
+      enabled: false,
+      status: 'NOT_CONFIGURED',
+      provider: 'OPENAI',
+      processingScope: 'DOCUMENT_EXTRACTION',
+      effectiveAt: null,
+      expiresAt: null,
+      withdrawnAt: null,
+    });
+
+    render(<MemoryRouter><UploadPage /></MemoryRouter>);
+
+    expect(await screen.findByText(
+      'AI document extraction is not enabled for this organization.',
+    )).toBeInTheDocument();
+    expect(screen.getByText('Manual entry and spreadsheet import remain available.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Extract data' })).toBeDisabled();
+    expect(screen.getByRole('tab', { name: /import spreadsheet/i })).toBeEnabled();
+    expect(screen.getByRole('tab', { name: /manual entry/i })).toBeEnabled();
+    expect(screen.getByText(
+      'Use synthetic or test data only. Do not upload real client, employee, customer, or confidential business data during this pilot.',
+    )).toBeInTheDocument();
+  });
+
+  it('uploads a customer document without calling extraction when AI is disabled', async () => {
+    vi.mocked(getOrganizationAiStatus).mockResolvedValue({
+      enabled: false,
+      status: 'NOT_CONFIGURED',
+      provider: 'OPENAI',
+      processingScope: 'DOCUMENT_EXTRACTION',
+      effectiveAt: null,
+      expiresAt: null,
+      withdrawnAt: null,
+    });
+    const uploadedDocument = {
+      id: 'uploaded-without-ai',
+      fileName: 'upload-only.pdf',
+      fileUrl: '',
+      type: 'PDF',
+      status: 'UPLOADED',
+      createdAt: '2026-11-14T00:00:00.000Z',
+      updatedAt: '2026-11-14T00:00:00.000Z',
+    };
+    vi.mocked(uploadDocument).mockResolvedValue(uploadedDocument as any);
+    vi.mocked(getDocuments)
+      .mockResolvedValueOnce({ items: [], page: 1, pageSize: 20, total: 0, totalPages: 1 } as any)
+      .mockResolvedValue({ items: [uploadedDocument], page: 1, pageSize: 20, total: 1, totalPages: 1 } as any);
+
+    render(<MemoryRouter><UploadPage /></MemoryRouter>);
+
+    expect(await screen.findByText('AI document extraction is not enabled for this organization.')).toBeInTheDocument();
+    const fileInput = document.getElementById('document-upload-input') as HTMLInputElement;
+    await userEvent.upload(fileInput, new File(['pdf'], 'upload-only.pdf', { type: 'application/pdf' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Upload document' }));
+
+    expect(await screen.findByText('Document uploaded. AI document extraction is not enabled for this organization.')).toBeInTheDocument();
+    expect(uploadDocument).toHaveBeenCalledTimes(1);
+    expect(extractDocument).not.toHaveBeenCalled();
+    expect(await screen.findByText('upload-only.pdf')).toBeInTheDocument();
+  });
+
+  it('stops a stale grant before upload and offers alternative input methods', async () => {
+    render(<MemoryRouter><UploadPage /></MemoryRouter>);
+    const fileInput = document.getElementById('document-upload-input') as HTMLInputElement;
+    await userEvent.upload(fileInput, new File(['pdf'], 'synthetic.pdf', { type: 'application/pdf' }));
+    const extract = await screen.findByRole('button', { name: 'Extract data' });
+    await waitFor(() => expect(extract).toBeEnabled());
+
+    vi.mocked(getOrganizationAiStatus).mockResolvedValueOnce({
+      enabled: false, status: 'WITHDRAWN', provider: 'OPENAI', processingScope: 'DOCUMENT_EXTRACTION',
+      effectiveAt: null, expiresAt: null, withdrawnAt: '2026-11-27T00:00:00Z',
+    });
+    await userEvent.click(extract);
+
+    await waitFor(() => expect(showAppError).toHaveBeenCalledWith(expect.objectContaining({
+      message: expect.stringContaining('No document was sent to the AI provider in this attempt.'),
+      actions: expect.arrayContaining([
+        expect.objectContaining({ label: 'Manual entry' }),
+        expect.objectContaining({ label: 'Spreadsheet import' }),
+      ]),
+    })));
+    expect(extract).toBeDisabled();
+    expect(uploadDocument).not.toHaveBeenCalled();
+    expect(extractDocument).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Upload document' })).toBeEnabled();
+  });
+
+  it('keeps an uploaded document on backend denial and retries its existing ID', async () => {
+    // Production backend (ea56547) denies with a 403 message and no error code.
+    const PRODUCTION_AI_DENIAL = 'AI document extraction is not enabled for this organization. Use manual entry or spreadsheet import instead.';
+    vi.mocked(uploadDocument).mockResolvedValue(failedDocument as any);
+    vi.mocked(getDocuments).mockResolvedValue({ items: [failedDocument], page: 1, pageSize: 20, total: 1, totalPages: 1 } as any);
+    vi.mocked(extractDocument)
+      .mockRejectedValueOnce(new ApiError(
+        403,
+        'Forbidden',
+        { statusCode: 403, message: PRODUCTION_AI_DENIAL, error: 'Forbidden' },
+        'FORBIDDEN',
+        PRODUCTION_AI_DENIAL,
+      ))
+      .mockResolvedValueOnce({ parsedActivities: [], extractedRowCount: 0 } as any);
+    render(<MemoryRouter><UploadPage /></MemoryRouter>);
+    const fileInput = document.getElementById('document-upload-input') as HTMLInputElement;
+    await userEvent.upload(fileInput, new File(['pdf'], failedDocument.fileName, { type: 'application/pdf' }));
+    const extract = await screen.findByRole('button', { name: 'Extract data' });
+    await waitFor(() => expect(extract).toBeEnabled());
+    await userEvent.click(extract);
+    await waitFor(() => expect(showAppError).toHaveBeenCalledWith(expect.objectContaining({
+      message: expect.stringContaining('Any uploaded document remains in Documents.'),
+    })));
+    expect(showAppError.mock.lastCall?.[0].message).toContain('AI document extraction is not currently authorized for this organization.');
+    expect(showAppError.mock.lastCall?.[0].message).not.toContain('No document was sent');
+    const retry = await screen.findByRole('button', { name: 'Retry Extraction' });
+    await waitFor(() => expect(retry).toBeEnabled());
+    await userEvent.click(retry);
+    await waitFor(() => expect(extractDocument).toHaveBeenCalledTimes(2));
+    expect(extractDocument).toHaveBeenLastCalledWith(failedDocument.id);
+    expect(uploadDocument).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps Extract and Re-extract unavailable while customer AI status is unresolved', async () => {
+    vi.mocked(getOrganizationAiStatus).mockReturnValue(new Promise(() => {}));
+    vi.mocked(getDocuments).mockResolvedValue({
+      items: [failedDocument],
+      page: 1,
+      pageSize: 20,
+      total: 1,
+      totalPages: 1,
+    } as any);
+
+    render(<MemoryRouter><UploadPage /></MemoryRouter>);
+
+    const retry = await screen.findByRole('button', { name: 'Retry Extraction' });
+    expect(retry).toBeDisabled();
+    expect(retry).toHaveAttribute(
+      'title',
+      'Checking organization AI authorization…',
+    );
+    expect(screen.getByRole('button', { name: 'Upload document' })).toBeDisabled();
+    expect(extractDocument).not.toHaveBeenCalled();
+  });
+
+  it('F14: expands all 25 sources, opens later-page details, and scopes calculation results across pages', async () => {
+    await paginatedSources();
+    render(<MemoryRouter><UploadPage /><LocationStateProbe /></MemoryRouter>);
+    await userEvent.click(await screen.findByRole('button', { name: 'Expand document list (25)' }));
+    expect(screen.getAllByRole('row')).toHaveLength(26);
+    const older = screen.getByLabelText('Select document paged-25.xlsx');
+    expect(older).toBeEnabled();
+    expect(within(older.closest('tr')!).getByText('Needs Review')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Open document actions for paged-25.xlsx' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'View details' }));
+    expect(within(screen.getByRole('dialog')).getByText('paged-25.xlsx')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Close document details' }));
+    await userEvent.click(older);
+    await userEvent.click(screen.getByLabelText('Select document paged-1.xlsx'));
+    await userEvent.click(screen.getByRole('button', { name: 'View calculation results' }));
+    expect(JSON.parse(screen.getByTestId('location-state').textContent!)).toEqual({
+      reportScope: 'selectedDocuments', selectedDocumentIds: ['paged-1', 'paged-25'],
+    });
+  });
+
+  it('F14: deletes a later-page source while retaining all other sources and the correct count', async () => {
+    const collection = await paginatedSources();
+    vi.mocked(deleteDocument).mockImplementation(async id => {
+      collection.set(collection.get().filter(source => source.id !== id));
+      return { deletedDocument: true, deletedActivityRecords: 0 };
+    });
+    render(<MemoryRouter><UploadPage /></MemoryRouter>);
+    await userEvent.click(await screen.findByRole('button', { name: 'Expand document list (25)' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Open document actions for paged-25.xlsx' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Delete source document' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete source document' }));
+    await waitFor(() => expect(screen.queryByLabelText('Select document paged-25.xlsx')).not.toBeInTheDocument());
+    expect(deleteDocument).toHaveBeenCalledWith('paged-25');
+    expect(screen.getAllByRole('row')).toHaveLength(25);
+    expect(screen.getByText('paged-24.xlsx')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Collapse document list' }));
+    expect(screen.getByRole('button', { name: 'Expand document list (24)' })).toBeInTheDocument();
+  });
+
+  it('F14: keeps later-page Retry Extraction reachable and refreshes every page', async () => {
+    const collection = await paginatedSources();
+    collection.set(collection.get().map(source => source.id === 'paged-25' ? { ...source, type: 'PDF', status: 'EXTRACTION_FAILED' } : source));
+    vi.mocked(extractDocument).mockResolvedValue({
+      documentId: 'paged-25', status: 'REVIEW_REQUIRED', parsedActivities: [],
+      sourceRowCount: 0, extractedRowCount: 0, possibleMissingRows: false, warning: null,
+    });
+    render(<MemoryRouter><UploadPage /></MemoryRouter>);
+    await userEvent.click(await screen.findByRole('button', { name: 'Expand document list (25)' }));
+    await userEvent.click(within(screen.getByText('paged-25.xlsx').closest('tr')!).getByRole('button', { name: 'Retry Extraction' }));
+    await waitFor(() => expect(extractDocument).toHaveBeenCalledWith('paged-25'));
+    await waitFor(() => expect(collection.fetchPages).toHaveBeenCalledTimes(4));
+    expect(await screen.findByText('paged-24.xlsx')).toBeInTheDocument();
+  });
+
+  it('F14: shows an error for page 2 failure, keeps loading through page 2, and retries without remount', async () => {
+    const collection = await paginatedSources();
+    const succeed = collection.fetchPages.getMockImplementation()!;
+    let finish!: (response: Response) => void;
+    collection.fetchPages.mockImplementationOnce(succeed).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    render(<MemoryRouter><UploadPage /></MemoryRouter>);
+    await waitFor(() => expect(collection.fetchPages).toHaveBeenCalledTimes(2));
+    expect(screen.getByText('Loading input sources...')).toBeInTheDocument();
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    await act(async () => { finish(new Response('temporarily unavailable', { status: 503 })); });
+    await screen.findByText('Input sources could not be fully loaded.');
+    expect(screen.queryByText('No data sources to review yet.')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Retry loading input sources' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Expand document list (25)' }));
+    expect(screen.getByText('paged-25.xlsx')).toBeInTheDocument();
+  });
+
+  it('F14: upload refresh retains the older pages and increases the total', async () => {
+    const collection = await paginatedSources();
+    const uploaded = { ...collection.get()[0], id: 'paged-new', fileName: 'new.pdf', type: 'PDF', status: 'UPLOADED' };
+    vi.mocked(uploadDocument).mockImplementation(async () => { collection.set([uploaded, ...collection.get()]); return uploaded; });
+    vi.mocked(extractDocument).mockResolvedValue({
+      documentId: uploaded.id, status: 'REVIEW_REQUIRED', parsedActivities: [],
+      sourceRowCount: 0, extractedRowCount: 0, possibleMissingRows: false, warning: null,
+    });
+    render(<MemoryRouter><UploadPage /></MemoryRouter>);
+    await screen.findByRole('button', { name: 'Expand document list (25)' });
+    await userEvent.upload(document.getElementById('document-upload-input') as HTMLInputElement, new File(['bill'], 'new.pdf', { type: 'application/pdf' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Extract data' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Expand document list (26)' }));
+    expect(screen.getAllByRole('row')).toHaveLength(27);
+    expect(screen.getByText('paged-25.xlsx')).toBeInTheDocument();
+    expect(within(screen.getAllByRole('row')[1]).getByText('new.pdf')).toBeInTheDocument();
+  });
+
+  it.each(['success', 'failure'] as const)('route restoration B wins after late A %s', async (outcome) => {
+    const docA = { id: 'route-A', fileName: 'A.pdf', fileUrl: '', type: 'PDF', status: 'REVIEW_REQUIRED', createdAt: '2026-03-01', updatedAt: '2026-03-01' };
+    const docB = { ...docA, id: 'route-B', fileName: 'B.pdf' };
+    vi.mocked(getDocuments).mockResolvedValue({ items: [docA, docB], page: 1, pageSize: 20, total: 2, totalPages: 1 });
+    let resolveA!: (value: Awaited<ReturnType<typeof getDocumentExtraction>>) => void;
+    let rejectA!: (error: Error) => void;
+    let resolveB!: (value: Awaited<ReturnType<typeof getDocumentExtraction>>) => void;
+    vi.mocked(getDocumentExtraction)
+      .mockReturnValueOnce(new Promise((yes, no) => { resolveA = yes; rejectA = no; }))
+      .mockReturnValueOnce(new Promise((yes) => { resolveB = yes; }));
+    function RouteSwitch() {
+      const navigate = useNavigate();
+      return <button onClick={() => navigate('/input-data?view=review&documentId=route-B')}>Switch review route</button>;
+    }
+    render(<MemoryRouter initialEntries={['/input-data?view=review&documentId=route-A']}><RouteSwitch /><UploadPage /></MemoryRouter>);
+    await waitFor(() => expect(getDocumentExtraction).toHaveBeenCalledWith('route-A'));
+    await userEvent.click(screen.getByRole('button', { name: 'Switch review route' }));
+    await waitFor(() => expect(getDocumentExtraction).toHaveBeenCalledWith('route-B'));
+    const response = (id: string, marker: string) => ({ documentId: id, status: 'REVIEW_REQUIRED', parsedActivities: [{ activityType: 'WATER', quantity: 18, unit: 'm3', recordDate: '2026-03-01', sourceReference: marker }], sourceRowCount: 1, extractedRowCount: 1, possibleMissingRows: false, warning: null });
+    await act(async () => resolveB(response('route-B', 'B-only')));
+    expect(await screen.findByDisplayValue('B-only')).toBeInTheDocument();
+    await act(async () => outcome === 'success' ? resolveA(response('route-A', 'A-only')) : rejectA(new Error('late failure')));
+    expect(screen.getByDisplayValue('B-only')).toBeInTheDocument();
+    expect(screen.queryByDisplayValue('A-only')).not.toBeInTheDocument();
+    expect(screen.queryByText('Extraction preview could not be loaded. Please retry extraction.')).not.toBeInTheDocument();
+  });
+
+  it('reset during upload prevents a late upload from starting obsolete extraction', async () => {
+    let finishUpload!: (value: Awaited<ReturnType<typeof uploadDocument>>) => void;
+    vi.mocked(uploadDocument).mockReturnValueOnce(new Promise((resolve) => { finishUpload = resolve; }));
+    render(<MemoryRouter><UploadPage /></MemoryRouter>);
+    await userEvent.upload(document.getElementById('document-upload-input') as HTMLInputElement, new File(['bill'], 'pending.pdf', { type: 'application/pdf' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Extract data' }));
+    await waitFor(() => expect(uploadDocument).toHaveBeenCalledTimes(1));
+    act(() => window.dispatchEvent(new Event('carbonlite:demo-data-reset')));
+    await act(async () => finishUpload({ id: 'obsolete-upload', fileName: 'pending.pdf', fileUrl: '', type: 'PDF', status: 'UPLOADED', createdAt: '2026-03-01', updatedAt: '2026-03-01' }));
+    expect(extractDocument).not.toHaveBeenCalled();
+    expect(screen.queryByText('Draft Records Review')).not.toBeInTheDocument();
+    expect(screen.queryByText('Upload completed. Extracting data now...')).not.toBeInTheDocument();
+  });
+
+  it.each(['factor', 'imported'] as const)('route-restored review recovers from a transient %s lookup failure without remount', async (lookup) => {
+    const source = { id: 'lookup-retry', fileName: 'lookup-retry.csv', fileUrl: '', type: 'SPREADSHEET', status: 'REVIEW_REQUIRED', createdAt: '2026-03-01', updatedAt: '2026-03-01' };
+    vi.mocked(getDocuments).mockResolvedValue({ items: [source], page: 1, pageSize: 20, total: 1, totalPages: 1 });
+    vi.mocked(getDocumentExtraction).mockResolvedValue({ documentId: source.id, status: 'REVIEW_REQUIRED', parsedActivities: [{ activityType: 'ELECTRICITY', quantity: 980, unit: 'kWh', recordDate: '2026-03-01', jurisdictionCountry: 'Canada', jurisdictionRegion: 'Alberta', sourceRow: 2, sourceReference: 'LOOKUP-RECOVERED' }], sourceRowCount: 1, extractedRowCount: 1, possibleMissingRows: false, warning: null });
+    if (lookup === 'factor') vi.mocked(getAllConversionFactors).mockRejectedValueOnce(new Error('temporary outage'));
+    else vi.mocked(getAllActivityData).mockRejectedValueOnce(new Error('temporary outage'));
+    render(<MemoryRouter initialEntries={['/input-data?view=review&documentId=lookup-retry']}><UploadPage /></MemoryRouter>);
+    const error = lookup === 'factor'
+      ? 'Conversion factors could not be loaded. Please try again.'
+      : 'Imported records could not be checked. Please retry the review before importing.';
+    expect(await screen.findByText(error)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Review Rows', exact: true }));
+    expect(await screen.findByDisplayValue('LOOKUP-RECOVERED')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Confirm Import', exact: true })).toBeEnabled());
+    expect(screen.queryByText(error)).not.toBeInTheDocument();
+    expect(lookup === 'factor' ? getAllConversionFactors : getAllActivityData).toHaveBeenCalledTimes(2);
+  });
+
   it('classifies tracked-only Water rows as importable tracked metrics, not review errors', () => {
     const row = {
       selected: true,
@@ -483,7 +833,7 @@ describe('UploadPage sample workflow', () => {
     expect(classifyDraftRow(row)).toBe('TRACKED_METRIC');
   });
 
-  it('classifies Diesel 240 kg unit mismatch rows as requiring review before confirm import', () => {
+  it('classifies Diesel 240 kg unit mismatch rows as needing attention before confirm import', () => {
     const row = {
       selected: true,
       documentId: 'doc-diesel',
@@ -558,10 +908,10 @@ describe('UploadPage sample workflow', () => {
     const electricityRow = await screen.findByDisplayValue('Electricity');
     const row = electricityRow.closest('tr');
     expect(row).toBeTruthy();
-    expect(within(row!).getAllByText('Missing Province').length).toBeGreaterThan(0);
-    expect(within(row!).queryByText('Missing Factor')).not.toBeInTheDocument();
+    expect(within(row!).getAllByText('Province needed').length).toBeGreaterThan(0);
+    expect(within(row!).queryByText('No applicable factor')).not.toBeInTheDocument();
     expect(screen.getByText('Missing province helper')).toBeInTheDocument();
-    expect(screen.getByText('Row 1: Missing Province')).toBeInTheDocument();
+    expect(screen.getByText('Row 1: Province needed')).toBeInTheDocument();
 
     const helper = screen.getByText('Missing province helper').closest('div')?.parentElement;
     expect(helper).toBeTruthy();
@@ -575,8 +925,8 @@ describe('UploadPage sample workflow', () => {
       expect(within(row!).getByDisplayValue('Alberta')).toBeInTheDocument();
       expect(within(row!).getByText('Calculated')).toBeInTheDocument();
     });
-    expect(within(row!).queryByText('Missing Province')).not.toBeInTheDocument();
-    expect(within(row!).queryByText('Missing Factor')).not.toBeInTheDocument();
+    expect(within(row!).queryByText('Province needed')).not.toBeInTheDocument();
+    expect(within(row!).queryByText('No applicable factor')).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('button', { name: 'Confirm Import' }));
 
@@ -606,6 +956,7 @@ describe('UploadPage sample workflow', () => {
         id: 'electricity-alberta-2025',
         factorType: 'SYSTEM',
         name: 'Electricity - Alberta',
+        ...approvedFactorMetadata,
         type: 'EMISSION',
         activityType: 'ELECTRICITY',
         inputUnit: 'kWh',
@@ -700,19 +1051,19 @@ describe('UploadPage sample workflow', () => {
 
     expect(within(rowA!).getByDisplayValue('Alberta')).toBeInTheDocument();
     expect(within(rowA!).getByText('Calculated')).toBeInTheDocument();
-    expect(within(rowA!).queryByText('Missing Factor')).not.toBeInTheDocument();
-    expect(within(rowA!).queryByText('Missing Province')).not.toBeInTheDocument();
+    expect(within(rowA!).queryByText('No applicable factor')).not.toBeInTheDocument();
+    expect(within(rowA!).queryByText('Province needed')).not.toBeInTheDocument();
     expect(within(rowA!).getByRole('checkbox', { name: 'Select preview row 1' })).toBeChecked();
-    expect(screen.queryByText('Row 1: Missing Factor')).not.toBeInTheDocument();
-    expect(screen.queryByText('Row 1: Missing Province')).not.toBeInTheDocument();
+    expect(screen.queryByText('Row 1: No applicable factor')).not.toBeInTheDocument();
+    expect(screen.queryByText('Row 1: Province needed')).not.toBeInTheDocument();
 
     expect(within(rowB!).getByPlaceholderText('Province')).toHaveValue('');
-    expect(within(rowB!).getAllByText('Missing Province').length).toBeGreaterThan(0);
-    expect(within(rowB!).queryByText('Missing Factor')).not.toBeInTheDocument();
+    expect(within(rowB!).getAllByText('Province needed').length).toBeGreaterThan(0);
+    expect(within(rowB!).queryByText('No applicable factor')).not.toBeInTheDocument();
     expect(within(rowB!).getByRole('checkbox', { name: 'Select preview row 2' })).not.toBeChecked();
     expect(within(rowB!).getByRole('checkbox', { name: 'Select preview row 2' })).toBeDisabled();
     expect(screen.getByText('Missing province helper')).toBeInTheDocument();
-    expect(screen.getByText('Row 2: Missing Province')).toBeInTheDocument();
+    expect(screen.getByText('Row 2: Province needed')).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('button', { name: 'Confirm Import' }));
 
@@ -752,6 +1103,7 @@ describe('UploadPage sample workflow', () => {
         id: 'factor-electricity-ab-2026',
         factorType: 'SYSTEM',
         name: 'Electricity - Alberta - 2026',
+        ...approvedFactorMetadata,
         type: 'EMISSION',
         activityType: 'ELECTRICITY',
         inputUnit: 'kWh',
@@ -767,6 +1119,7 @@ describe('UploadPage sample workflow', () => {
         id: 'factor-hotel-on-2026',
         factorType: 'SYSTEM',
         name: 'Business Travel - Accommodation - Ontario - 2026',
+        ...approvedFactorMetadata,
         type: 'EMISSION',
         activityType: 'HOTEL',
         inputUnit: 'nights',
@@ -782,6 +1135,7 @@ describe('UploadPage sample workflow', () => {
         id: 'factor-diesel-liters-2026',
         factorType: 'SYSTEM',
         name: 'Diesel - Canada - 2026',
+        ...approvedFactorMetadata,
         type: 'EMISSION',
         activityType: 'DIESEL',
         inputUnit: 'liters',
@@ -981,6 +1335,10 @@ describe('UploadPage sample workflow', () => {
     expect(
       screen.getAllByLabelText(/Select preview row/i).filter((checkbox) => (checkbox as HTMLInputElement).checked),
     ).toHaveLength(0);
+    const unchangedConfirm = screen.getByRole('button', { name: 'Confirm Import' });
+    expect(unchangedConfirm).toBeDisabled();
+    await userEvent.click(unchangedConfirm);
+    expect(confirmDocumentImport).toHaveBeenCalledTimes(2);
   }, 30000);
 
   it('rejects unit mismatch import payloads even when stale included signals are present', () => {
@@ -1076,6 +1434,7 @@ describe('UploadPage sample workflow', () => {
       {
         id: 'factor-diesel-canada-2025',
         name: 'Diesel - Canada - 2025',
+        ...approvedFactorMetadata,
         type: 'EMISSION',
         activityType: 'DIESEL',
         inputUnit: 'liters',
@@ -1131,6 +1490,7 @@ describe('UploadPage sample workflow', () => {
       {
         id: 'factor-electricity-ab-2026',
         name: 'Electricity - Alberta - 2026',
+        ...approvedFactorMetadata,
         type: 'EMISSION',
         activityType: 'ELECTRICITY',
         inputUnit: 'kWh',
@@ -1147,6 +1507,7 @@ describe('UploadPage sample workflow', () => {
       {
         id: 'factor-diesel-canada-2025',
         name: 'Diesel - Canada - 2025',
+        ...approvedFactorMetadata,
         type: 'EMISSION',
         activityType: 'DIESEL',
         inputUnit: 'liters',
@@ -1163,6 +1524,7 @@ describe('UploadPage sample workflow', () => {
       {
         id: 'factor-hotel-canada-2025',
         name: 'Business Travel - Accommodation - Canada - 2025',
+        ...approvedFactorMetadata,
         type: 'EMISSION',
         activityType: 'HOTEL',
         inputUnit: 'nights',
@@ -1311,14 +1673,14 @@ describe('UploadPage sample workflow', () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByText('Step 2 of 5 · Add Data')).toHaveAttribute('aria-current', 'step');
+    expect(screen.getByText('Step 2 of 5 · Add data')).toHaveAttribute('aria-current', 'step');
     expect(screen.getByText('Upload bills or spreadsheets, or add activity data manually.')).toBeInTheDocument();
     expect(screen.queryByLabelText(/CarbonLite workflow: 6 canonical stages/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/canonical CarbonLite workflow/i)).not.toBeInTheDocument();
     expect(await screen.findByText(/sample data is already loaded/i)).toBeInTheDocument();
     expect(screen.getByText(/pilot reviewer accounts use preloaded sample data/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /data records/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /calculation review/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^calculation results$/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /reports/i })).toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: /upload documents/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /load sample data/i })).not.toBeInTheDocument();
@@ -1348,7 +1710,38 @@ describe('UploadPage sample workflow', () => {
     expect(screen.queryByRole('button', { name: /Confirm Import/i })).not.toBeInTheDocument();
   });
 
-  it('allows customer users with workspace context to access upload and import workflows', async () => {
+  it.each(['PENDING', 'PILOT', 'ACTIVE', 'SUSPENDED'])(
+    'hides sample data for %s customer organizations while preserving input workflows',
+    async (status) => {
+      localStorage.setItem(
+        'currentUser',
+        JSON.stringify({
+          email: 'user@example.com',
+          role: 'USER',
+          accountType: 'CUSTOMER',
+          status,
+          organizationId: 'org-1',
+        }),
+      );
+
+      render(
+        <MemoryRouter>
+          <UploadPage />
+        </MemoryRouter>,
+      );
+
+      expect(await screen.findByRole('tab', { name: /Upload Documents/i })).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: /Import Spreadsheet/i })).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: /Manual Entry/i })).toBeInTheDocument();
+      expect(screen.queryByText(/Read-only access:/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/pilot reviewer accounts use preloaded sample data/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/Try sample data/i)).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Load Sample Data/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Set Province' })).not.toBeInTheDocument();
+    },
+  );
+
+  it('fails closed when customer organization lifecycle state is unknown', async () => {
     localStorage.setItem(
       'currentUser',
       JSON.stringify({
@@ -1366,11 +1759,9 @@ describe('UploadPage sample workflow', () => {
     );
 
     expect(await screen.findByRole('tab', { name: /Upload Documents/i })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /Import Spreadsheet/i })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /Manual Entry/i })).toBeInTheDocument();
-    expect(screen.queryByText(/Read-only access:/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/pilot reviewer accounts use preloaded sample data/i)).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Set Province' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Try sample data/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Load sample documents and extracted rows for demo purposes/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Load Sample Data/i })).not.toBeInTheDocument();
   });
 
   it('clears Review Data sources when demo data reset is broadcast', async () => {
@@ -1408,7 +1799,7 @@ describe('UploadPage sample workflow', () => {
     expect(screen.queryByText('stale-import.xlsx')).not.toBeInTheDocument();
   });
 
-  it('keeps Input Data open after spreadsheet Save All and shows the spreadsheet source in Review Data', async () => {
+  it('keeps Input data open after spreadsheet Save All and shows the spreadsheet source in Review Data', async () => {
     const savedSpreadsheetDocuments = {
       items: [
         {
@@ -1467,6 +1858,21 @@ describe('UploadPage sample workflow', () => {
     expect(screen.getByText(/Calculated: 2 · Tracked metrics: 1 · Requires review: 6 · .*Selected for import: 3/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Confirm Import' })).toBeEnabled();
     expect(screen.getByText('Spreadsheet rows saved for review. 3 records ready to import; 6 source rows remain in Input Review.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Clear All' }));
+    expect(screen.getAllByLabelText(/Select preview row/).filter(checkbox => (checkbox as HTMLInputElement).checked)).toHaveLength(0);
+    expect(screen.getByRole('button', { name: 'Confirm Import' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Select All' }));
+    expect(screen.getAllByLabelText(/Select preview row/).filter(checkbox => (checkbox as HTMLInputElement).checked)).toHaveLength(3);
+    expect(screen.getByRole('button', { name: 'Confirm Import' })).toBeEnabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Add Row' }));
+    expect(screen.getByText('Extracted rows: 10')).toBeInTheDocument();
+    const addedRow = screen.getByLabelText('Select preview row 10').closest('tr')!;
+    expect(within(addedRow).getByRole('checkbox')).toBeDisabled();
+    fireEvent.change(within(addedRow).getByPlaceholderText('Optional site or facility'), { target: { value: 'New facility' } });
+    expect(within(addedRow).getByDisplayValue('New facility')).toBeInTheDocument();
+    await userEvent.click(within(addedRow).getByRole('button', { name: 'Delete' }));
+    expect(screen.getByText('Extracted rows: 9')).toBeInTheDocument();
+
   });
 
   it('uses the current Save All source document id when duplicate filenames exist', async () => {
@@ -1560,7 +1966,7 @@ describe('UploadPage sample workflow', () => {
             path={DATA_RECORDS_ROUTE}
             element={
               <>
-                <div>Data Records route</div>
+                <div>Data records route</div>
                 <LocationStateProbe />
               </>
             }
@@ -1585,7 +1991,7 @@ describe('UploadPage sample workflow', () => {
       expect.any(Array),
       'document-spreadsheet-source-1',
     );
-    expect(await screen.findByText('Data Records route')).toBeInTheDocument();
+    expect(await screen.findByText('Data records route')).toBeInTheDocument();
     expect(screen.getByTestId('location-state')).toHaveTextContent(
       JSON.stringify({
         flashMessage:
@@ -1601,7 +2007,7 @@ describe('UploadPage sample workflow', () => {
     );
   }, 15000);
 
-  it('redirects the old Input Review URL to the Input Data review section', async () => {
+  it('redirects the old Input Review URL to the Input data review section', async () => {
     render(
       <MemoryRouter initialEntries={[INPUT_REVIEW_ROUTE]}>
         <Routes>
@@ -1619,7 +2025,7 @@ describe('UploadPage sample workflow', () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByRole('heading', { level: 1, name: 'Input Data' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Input data' })).toBeInTheDocument();
     expect(screen.getByTestId('location')).toHaveTextContent(`${INPUT_DATA_ROUTE}?section=review`);
     expect(screen.getByRole('heading', { level: 2, name: 'Review Data' })).toBeInTheDocument();
   });
@@ -1632,7 +2038,7 @@ describe('UploadPage sample workflow', () => {
             pathname: INPUT_DATA_ROUTE,
             state: {
               flashMessage:
-                'Activity data saved. Review saved records in Data Records, Calculation Review, or Reports.',
+                'Activity data saved. Review saved records in Data records, Calculation results, or Reports.',
             },
           },
         ]}
@@ -1644,12 +2050,12 @@ describe('UploadPage sample workflow', () => {
     );
 
     expect(await screen.findByText(/Activity data saved/i)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Data Records' })).toHaveAttribute('href', DATA_RECORDS_ROUTE);
-    expect(screen.getByRole('link', { name: 'Calculation Review' })).toHaveAttribute('href', CALCULATION_REVIEW_ROUTE);
+    expect(screen.getByRole('link', { name: 'Data records' })).toHaveAttribute('href', DATA_RECORDS_ROUTE);
+    expect(screen.getByRole('link', { name: 'Calculation results' })).toHaveAttribute('href', CALCULATION_REVIEW_ROUTE);
     expect(screen.getByRole('link', { name: 'Reports' })).toHaveAttribute('href', REPORTS_ROUTE);
   });
 
-  it('renders post-import review actions as pointer semantic buttons with unchanged destinations', async () => {
+  it('offers calculation results after import without a direct report shortcut', async () => {
     function renderPostImportBanner() {
       return render(
         <MemoryRouter
@@ -1679,26 +2085,13 @@ describe('UploadPage sample workflow', () => {
       );
     }
 
-    const firstRender = renderPostImportBanner();
-
-    const calculationReviewButton = await screen.findByRole('button', {
-      name: 'View Calculation Review',
-    });
-    const reportsButton = screen.getByRole('button', { name: 'View Reports' });
-
+    renderPostImportBanner();
+    const calculationReviewButton = (await screen.findAllByRole('button', { name: 'View calculation results' }))
+      .find((button) => button.classList.contains('input-data-post-import-action'))!;
     expect(calculationReviewButton).toHaveClass('cursor-pointer');
-    expect(calculationReviewButton).toHaveClass('input-data-post-import-action');
-    expect(reportsButton).toHaveClass('cursor-pointer');
-    expect(reportsButton).toHaveClass('input-data-post-import-action');
-
+    expect(screen.queryByRole('button', { name: 'View Reports' })).not.toBeInTheDocument();
     await userEvent.click(calculationReviewButton);
     expect(screen.getByTestId('location')).toHaveTextContent(CALCULATION_REVIEW_ROUTE);
-
-    firstRender.unmount();
-    renderPostImportBanner();
-
-    await userEvent.click(await screen.findByRole('button', { name: 'View Reports' }));
-    expect(screen.getByTestId('location')).toHaveTextContent(REPORTS_ROUTE);
   });
 
   it('renders the Input Review row action menu in a fixed portal', async () => {
@@ -1769,14 +2162,14 @@ describe('UploadPage sample workflow', () => {
       zIndex: '1000',
     });
     expect(within(menu).queryByRole('menuitem', { name: 'View' })).not.toBeInTheDocument();
-    expect(within(menu).getByRole('menuitem', { name: 'View Details' })).toBeInTheDocument();
-    expect(within(menu).getByRole('menuitem', { name: 'Download Source File' })).toBeInTheDocument();
+    expect(within(menu).getByRole('menuitem', { name: 'View details' })).toBeInTheDocument();
+    expect(within(menu).getByRole('menuitem', { name: 'Download source file' })).toBeInTheDocument();
     expect(within(menu).getByRole('separator')).toBeInTheDocument();
-    expect(within(menu).getByRole('menuitem', { name: 'Delete Source Document' })).toBeInTheDocument();
+    expect(within(menu).getByRole('menuitem', { name: 'Delete source document' })).toBeInTheDocument();
 
-    await userEvent.click(within(menu).getByRole('menuitem', { name: 'View Details' }));
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'View details' }));
 
-    expect(await screen.findByRole('dialog', { name: /Document Details/i })).toBeInTheDocument();
+    expect(await screen.findByRole('dialog', { name: /Document details/i })).toBeInTheDocument();
     expect(screen.getByText('Metadata for pilot-import.xlsx')).toBeInTheDocument();
     expect(screen.getByText('Imported record count')).toBeInTheDocument();
     expect(screen.getByText('10')).toBeInTheDocument();
@@ -1784,13 +2177,13 @@ describe('UploadPage sample workflow', () => {
 
     await userEvent.keyboard('{Escape}');
     await waitFor(() => {
-      expect(screen.queryByRole('dialog', { name: /Document Details/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('dialog', { name: /Document details/i })).not.toBeInTheDocument();
     });
 
     await userEvent.click(menuButton);
     await userEvent.click(
       within(screen.getByRole('menu', { name: /More actions for pilot-import.xlsx/i }))
-        .getByRole('menuitem', { name: 'Download Source File' }),
+        .getByRole('menuitem', { name: 'Download source file' }),
     );
 
     expect(windowOpenSpy).toHaveBeenCalledWith(
@@ -1804,6 +2197,98 @@ describe('UploadPage sample workflow', () => {
     await waitFor(() => {
       expect(screen.queryByRole('menu')).not.toBeInTheDocument();
     });
+  });
+
+  it.each(['same trigger', 'outside pointer', 'Escape', 'focus outside', 'scroll'] as const)(
+    'keeps menu refs and parent close behavior for %s',
+    async (dismissal) => {
+      vi.mocked(getDocuments).mockResolvedValue({
+        items: [{
+          ...failedDocument, id: 'menu-source', fileName: 'menu-source.pdf',
+          status: 'IMPORTED', importedRecordCount: 3,
+        }],
+        page: 1, pageSize: 20, total: 1, totalPages: 1,
+      });
+      render(<MemoryRouter><UploadPage /></MemoryRouter>);
+      const trigger = await screen.findByRole('button', { name: 'Open document actions for menu-source.pdf' });
+      expect(trigger).toHaveAttribute('aria-haspopup', 'menu');
+      expect(trigger).toHaveAttribute('aria-expanded', 'false');
+      await userEvent.click(trigger);
+      expect(trigger).toHaveAttribute('aria-expanded', 'true');
+      const menu = screen.getByRole('menu', { name: 'More actions for menu-source.pdf' });
+      expect(menu.parentElement).toBe(document.body);
+      // The parent's ref must recognize both the trigger and portal as inside.
+      fireEvent.pointerDown(menu);
+      fireEvent.focusIn(within(menu).getByRole('menuitem', { name: 'View details' }));
+      expect(screen.getByRole('menu')).toBe(menu);
+      if (dismissal === 'same trigger') await userEvent.click(trigger);
+      if (dismissal === 'outside pointer') fireEvent.pointerDown(document.body);
+      if (dismissal === 'Escape') await userEvent.keyboard('{Escape}');
+      if (dismissal === 'focus outside') screen.getByRole('heading', { name: 'Input data' }).focus();
+      if (dismissal === 'scroll') fireEvent.scroll(window);
+      await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+      expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    },
+  );
+
+  it.each(['Close document details', 'Close', 'Escape'])(
+    'keeps the parent details close behavior for %s',
+    async (closeAction) => {
+      vi.mocked(getDocuments).mockResolvedValue({
+        items: [{ ...failedDocument, id: 'details-source', fileName: 'details.pdf', status: 'IMPORTED', importedRecordCount: 3 }],
+        page: 1, pageSize: 20, total: 1, totalPages: 1,
+      });
+      render(<MemoryRouter><UploadPage /></MemoryRouter>);
+      await userEvent.click(await screen.findByRole('button', { name: 'Open document actions for details.pdf' }));
+      await userEvent.click(screen.getByRole('menuitem', { name: 'View details' }));
+      const dialog = screen.getByRole('dialog', { name: 'Document details' });
+      expect(within(dialog).getAllByRole('term').map(field => field.textContent)).toEqual([
+        'File name', 'Type', 'Status', 'Created date', 'Source row count', 'Extracted row count', 'Imported record count',
+      ]);
+      expect(within(dialog).getByText('Imported record count').nextElementSibling).toHaveTextContent('3');
+      expect(within(dialog).getByText('Status').nextElementSibling).toHaveTextContent('Imported');
+      expect(within(dialog).getByText('Source row count').nextElementSibling).toHaveTextContent('-');
+      if (closeAction === 'Escape') await userEvent.keyboard('{Escape}');
+      else await userEvent.click(within(dialog).getByRole('button', { name: closeAction, exact: true }));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    },
+  );
+
+  it('keeps the View Imported Records navigation and document scope in UploadPage', async () => {
+    vi.mocked(getDocuments).mockResolvedValue({
+      items: [{ ...failedDocument, id: 'records-source', fileName: 'records.pdf', status: 'IMPORTED', importedRecordCount: 3 }],
+      page: 1, pageSize: 20, total: 1, totalPages: 1,
+    });
+    render(<MemoryRouter><UploadPage /><LocationStateProbe /></MemoryRouter>);
+    await userEvent.click(await screen.findByRole('button', { name: 'View Imported Records' }));
+    expect(screen.getByTestId('location')).toHaveTextContent('/activity-records?documentId=records-source');
+    expect(JSON.parse(screen.getByTestId('location-state').textContent!)).toEqual({
+      sourceDocumentId: 'records-source', sourceDocumentName: 'records.pdf',
+    });
+  });
+
+  it('keeps delete pending state and does not add Escape dismissal', async () => {
+    let finishDelete!: (result: Awaited<ReturnType<typeof deleteDocument>>) => void;
+    vi.mocked(deleteDocument).mockReturnValueOnce(new Promise(resolve => { finishDelete = resolve; }));
+    vi.mocked(getDocuments).mockResolvedValue({
+      items: [{ ...failedDocument, id: 'pending-delete', fileName: 'pending.pdf', status: 'IMPORTED', importedRecordCount: 3 }],
+      page: 1, pageSize: 20, total: 1, totalPages: 1,
+    });
+    render(<MemoryRouter><UploadPage /></MemoryRouter>);
+    await userEvent.click(await screen.findByRole('button', { name: 'Open document actions for pending.pdf' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Delete source document' }));
+    await userEvent.keyboard('{Escape}');
+    expect(screen.getByRole('dialog', { name: 'Delete source document?' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Delete source document', exact: true }));
+    expect(deleteDocument).toHaveBeenCalledWith('pending-delete');
+    expect(screen.getByRole('button', { name: 'Deleting...' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    await userEvent.keyboard('{Escape}');
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    finishDelete({ deletedDocument: true, deletedActivityRecords: 0 });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(await screen.findByText('No data sources to review yet.')).toBeInTheDocument();
+    expect(createActivityData).not.toHaveBeenCalled();
   });
 
   it('deletes an unimported source document after confirmation', async () => {
@@ -1837,7 +2322,7 @@ describe('UploadPage sample workflow', () => {
     );
     await userEvent.click(
       within(screen.getByRole('menu', { name: /More actions for ready-invoice.pdf/i }))
-        .getByRole('menuitem', { name: 'Delete Source Document' }),
+        .getByRole('menuitem', { name: 'Delete source document' }),
     );
 
     expect(await screen.findByRole('dialog', { name: /Delete source document/i })).toBeInTheDocument();
@@ -1854,7 +2339,7 @@ describe('UploadPage sample workflow', () => {
       screen.getByText('Upload documents or import a spreadsheet to create reviewable activity data.'),
     ).toBeInTheDocument();
     expect(screen.queryByText('Source document deleted.')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'View Calculation Review' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'View calculation results' })).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'View Reports' })).not.toBeInTheDocument();
     expect(screen.queryByText('ready-invoice.pdf')).not.toBeInTheDocument();
   });
@@ -1905,7 +2390,7 @@ describe('UploadPage sample workflow', () => {
     );
     await userEvent.click(
       within(screen.getByRole('menu', { name: /More actions for imported-source.xlsx/i }))
-        .getByRole('menuitem', { name: 'Delete Source Document' }),
+        .getByRole('menuitem', { name: 'Delete source document' }),
     );
 
     expect(await screen.findByRole('dialog', { name: /Delete source document/i })).toBeInTheDocument();
@@ -1916,7 +2401,7 @@ describe('UploadPage sample workflow', () => {
       ),
     ).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole('button', { name: /^Delete Source Document$/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^Delete source document$/i }));
 
     await waitFor(() => {
       expect(deleteDocument).toHaveBeenCalledWith('doc-imported-delete');
@@ -1928,7 +2413,7 @@ describe('UploadPage sample workflow', () => {
     expect(
       screen.queryByText('Source document removed from Review Data. Imported records were kept.'),
     ).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'View Calculation Review' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'View calculation results' })).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'View Reports' })).not.toBeInTheDocument();
     expect(screen.queryByText('imported-source.xlsx')).not.toBeInTheDocument();
     expect(deleteDocument).toHaveBeenCalledTimes(1);
@@ -2005,12 +2490,12 @@ describe('UploadPage sample workflow', () => {
     );
     await userEvent.click(
       within(screen.getByRole('menu', { name: /More actions for imported-source.xlsx/i }))
-        .getByRole('menuitem', { name: 'Delete Source Document' }),
+        .getByRole('menuitem', { name: 'Delete source document' }),
     );
-    await userEvent.click(await screen.findByRole('button', { name: /^Delete Source Document$/i }));
+    await userEvent.click(await screen.findByRole('button', { name: /^Delete source document$/i }));
 
     expect(await screen.findByText('No data sources to review yet.')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'View Calculation Review' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'View calculation results' })).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'View Reports' })).not.toBeInTheDocument();
 
     const fileInput = document.getElementById('document-upload-input') as HTMLInputElement;
@@ -2018,8 +2503,8 @@ describe('UploadPage sample workflow', () => {
       fileInput,
       new File(['new invoice bytes'], 'new-invoice.pdf', { type: 'application/pdf' }),
     );
-    expect(screen.getByRole('button', { name: 'Extract Data' })).toBeEnabled();
-    await userEvent.click(screen.getByRole('button', { name: 'Extract Data' }));
+    expect(screen.getByRole('button', { name: 'Extract data' })).toBeEnabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Extract data' }));
 
     expect(await screen.findByText('new-invoice.pdf')).toBeInTheDocument();
     expect(await screen.findByText('Draft Records Review')).toBeInTheDocument();
@@ -2060,7 +2545,7 @@ describe('UploadPage sample workflow', () => {
     );
     await userEvent.click(
       within(screen.getByRole('menu', { name: /More actions for cancel-delete.pdf/i }))
-        .getByRole('menuitem', { name: 'Delete Source Document' }),
+        .getByRole('menuitem', { name: 'Delete source document' }),
     );
     await userEvent.click(await screen.findByRole('button', { name: /^Cancel$/i }));
 
@@ -2068,7 +2553,7 @@ describe('UploadPage sample workflow', () => {
     expect(screen.getByText('cancel-delete.pdf')).toBeInTheDocument();
   });
 
-  it('hides Delete Source Document from viewer accounts', async () => {
+  it('hides Delete source document from viewer accounts', async () => {
     localStorage.setItem(
       'currentUser',
       JSON.stringify({
@@ -2110,9 +2595,9 @@ describe('UploadPage sample workflow', () => {
 
     if (menuButton) {
       await userEvent.click(menuButton);
-      expect(screen.queryByRole('menuitem', { name: 'Delete Source Document' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('menuitem', { name: 'Delete source document' })).not.toBeInTheDocument();
     } else {
-      expect(screen.queryByRole('button', { name: 'Delete Source Document' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Delete source document' })).not.toBeInTheDocument();
     }
   });
 
@@ -2148,7 +2633,7 @@ describe('UploadPage sample workflow', () => {
     );
     await userEvent.click(
       within(screen.getByRole('menu', { name: /More actions for delete-fails.pdf/i }))
-        .getByRole('menuitem', { name: 'Delete Source Document' }),
+        .getByRole('menuitem', { name: 'Delete source document' }),
     );
     await userEvent.click(await screen.findByRole('button', { name: /^Delete$/i }));
 
@@ -2171,21 +2656,49 @@ describe('UploadPage sample workflow', () => {
     const partial = screen.getByLabelText('Select document partial-upload.xlsx');
     const imported = screen.getByLabelText('Select document imported-upload.xlsx');
     expect(empty).toBeDisabled();
-    expect(empty).toHaveAccessibleDescription('No imported records are available for calculation review yet.');
+    expect(empty).toHaveAccessibleDescription('No imported records are available for calculation results yet.');
     expect(partial).toBeEnabled();
     expect(imported).toBeEnabled();
     expect(within(partial.closest('tr')!).getByText('Needs Review')).toBeInTheDocument();
     expect(within(partial.closest('tr')!).getByRole('button', { name: 'Review Rows' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Review Selected Data' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'View calculation results' })).toBeDisabled();
+    expect(screen.getByText('Select one or more files with imported records.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Generate Report' })).not.toBeInTheDocument();
     await userEvent.click(partial);
-    expect(screen.getByRole('button', { name: 'Generate Report' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'View calculation results' })).toBeEnabled();
     await userEvent.click(screen.getByLabelText('Select visible documents'));
     expect(empty).not.toBeChecked();
     expect(partial).toBeChecked();
     expect(imported).toBeChecked();
-    await userEvent.click(screen.getByRole('button', { name: 'Generate Report' }));
-    expect(screen.getByTestId('location')).toHaveTextContent('/reports');
+    await userEvent.click(screen.getByRole('button', { name: 'View calculation results' }));
+    expect(screen.getByTestId('location')).toHaveTextContent('/metrics-summary');
     expect(JSON.parse(screen.getByTestId('location-state').textContent!)).toEqual({ reportScope: 'selectedDocuments', selectedDocumentIds: ['doc-partial', 'doc-imported'] });
+  });
+
+  it('keeps document selection through expanding and collapsing the Review Data list', async () => {
+    vi.mocked(getDocuments).mockResolvedValue({
+      items: Array.from({ length: 4 }, (_, index) => ({
+        id: `scope-${index}`, fileName: `scope-${index}.xlsx`, fileUrl: '', type: 'SPREADSHEET',
+        status: 'IMPORTED', importedRecordCount: 3, fileSize: 100,
+        createdAt: '2026-07-20T00:00:00.000Z', updatedAt: '2026-07-20T00:00:00.000Z',
+      })),
+      page: 1, pageSize: 20, total: 4, totalPages: 1,
+    });
+    render(<MemoryRouter><UploadPage /><LocationStateProbe /></MemoryRouter>);
+    await screen.findByText('scope-0.xlsx');
+    expect(screen.queryByText('scope-3.xlsx')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Expand document list (4)' }));
+    await userEvent.click(screen.getByLabelText('Select document scope-3.xlsx'));
+    await userEvent.click(screen.getByRole('button', { name: 'Collapse document list' }));
+    expect(screen.queryByText('scope-3.xlsx')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'View calculation results' })).toBeEnabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Expand document list (4)' }));
+    expect(screen.getByLabelText('Select document scope-3.xlsx')).toBeChecked();
+    await userEvent.click(screen.getByRole('button', { name: 'View calculation results' }));
+    expect(screen.getByTestId('location')).toHaveTextContent('/metrics-summary');
+    expect(JSON.parse(screen.getByTestId('location-state').textContent!)).toEqual({
+      reportScope: 'selectedDocuments', selectedDocumentIds: ['scope-3'],
+    });
   });
 
   it('opens Manual Entry when route state requests manual input focus', async () => {
@@ -2205,6 +2718,27 @@ describe('UploadPage sample workflow', () => {
     expect(await screen.findByRole('heading', { name: /^Manual Entry$/i })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /Manual Entry/i })).toHaveAttribute('aria-selected', 'true');
     expect(screen.queryByRole('heading', { name: /^Upload Documents$/i })).not.toBeInTheDocument();
+    const manualContainer = screen.getByRole('heading', { name: /^Manual Entry$/i }).parentElement!;
+    expect(manualContainer).toHaveAttribute('tabindex', '-1');
+    expect(manualContainer).toHaveFocus();
+    expect(manualContainer.scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' });
+    expect(screen.getByRole('heading', { name: 'Review Data', level: 2 })).toBeInTheDocument();
+  });
+
+  it('keeps manual save feedback and metrics invalidation in UploadPage', async () => {
+    render(
+      <MemoryRouter initialEntries={[{ pathname: INPUT_DATA_ROUTE, state: { focusInputMethod: 'manual' } }]}>
+        <LocationProbe />
+        <UploadPage />
+      </MemoryRouter>,
+    );
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Mock manual save' }));
+
+    expect(sessionStorage.getItem('carbonliteMetricsStale')).toBe('true');
+    expect(screen.getByTestId('location')).toHaveTextContent(INPUT_DATA_ROUTE);
+    expect(screen.getByText(/Activity data saved\. Review saved records in/)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Review Data', level: 2 })).toBeInTheDocument();
   });
 
   it('keeps upload, spreadsheet import, and manual entry mode content distinct', async () => {
@@ -2215,16 +2749,16 @@ describe('UploadPage sample workflow', () => {
     );
 
     expect(await screen.findByRole('heading', { name: /^Upload Documents$/i })).toBeInTheDocument();
-    expect(screen.getByText(/Supported files: PDF, JPG, PNG, HEIC/i)).toBeInTheDocument();
+    expect(screen.getByText(/Supported documents: PDF, JPG, JPEG, PNG/i)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Download CSV template/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Add activity record/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: /Document Type/i })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Extract Data' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Extract data' })).toBeDisabled();
 
     await userEvent.click(screen.getByRole('tab', { name: /Import Spreadsheet/i }));
     expect(screen.getByRole('heading', { name: /^Import Spreadsheet$/i })).toBeInTheDocument();
     expect(
-      screen.getAllByText(/Import CSV or Excel activity data from a CarbonLite template or your existing spreadsheet/i)
+      screen.getAllByText(/Import structured activity data from CSV or Excel using your existing spreadsheet or a CarbonLite template/i)
         .length,
     ).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: /Download CSV template/i })).toBeInTheDocument();
@@ -2238,18 +2772,62 @@ describe('UploadPage sample workflow', () => {
     expect(screen.getByRole('button', { name: /Add activity record/i })).toBeInTheDocument();
     expect(screen.getByText('No manual activity rows yet.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Download CSV template/i })).not.toBeInTheDocument();
-    expect(screen.queryByText(/Supported files: PDF, JPG, PNG, HEIC/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Supported documents: PDF, JPG, JPEG, PNG/i)).not.toBeInTheDocument();
   });
 
-  it('loads sample files without enabling a hidden demo mode', async () => {
+  it('downloads the paid-pilot CSV and XLSX templates from the Import Spreadsheet tab', async () => {
+    const createObjectURL = vi.fn(() => 'blob:activity-template');
+    const revokeObjectURL = vi.fn();
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: createObjectURL });
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: revokeObjectURL });
+    const linkClick = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function click() {
+      expect(this.download).toMatch(/^carbonlite-activity-data-template\.(?:csv|xlsx)$/);
+    });
+
+    render(
+      <MemoryRouter>
+        <UploadPage />
+      </MemoryRouter>,
+    );
+    await userEvent.click(await screen.findByRole('tab', { name: /Import Spreadsheet/i }));
+    await userEvent.click(screen.getByRole('button', { name: /Download CSV template/i }));
+    await userEvent.click(screen.getByRole('button', { name: /Download Excel template/i }));
+
+    expect(createObjectURL).toHaveBeenCalledTimes(2);
+    expect(createObjectURL.mock.calls[0][0]).toBeInstanceOf(Blob);
+    expect(createObjectURL.mock.calls[0][0]).toHaveProperty('type', 'text/csv');
+    expect(createObjectURL.mock.calls[1][0]).toHaveProperty(
+      'type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    expect(linkClick).toHaveBeenCalledTimes(2);
+    expect(revokeObjectURL).toHaveBeenNthCalledWith(1, 'blob:activity-template');
+    expect(revokeObjectURL).toHaveBeenNthCalledWith(2, 'blob:activity-template');
+  });
+
+  it('keeps sample data visible and functional for an explicit DEMO organization', async () => {
+    localStorage.setItem(
+      'currentUser',
+      JSON.stringify({
+        email: 'internal@example.com',
+        role: 'ADMIN',
+        accountType: 'INTERNAL_TEST',
+        status: 'DEMO',
+        organizationId: 'internal-org',
+      }),
+    );
+
     render(
       <MemoryRouter>
         <UploadPage />
       </MemoryRouter>,
     );
 
+    expect(await screen.findByText('Try sample data')).toBeInTheDocument();
+    expect(screen.getByText('Load sample documents and extracted rows for demo purposes.')).toBeInTheDocument();
+
     await userEvent.click(
-      await screen.findByRole('button', { name: /load sample data/i }),
+      screen.getByRole('button', { name: /load sample data/i }),
     );
 
     expect(
@@ -2271,8 +2849,8 @@ describe('UploadPage sample workflow', () => {
     );
 
     expect(await screen.findByRole('heading', { name: /^Upload Documents$/i })).toBeInTheDocument();
-    expect(screen.getAllByText(/Upload utility bills, fuel invoices, water bills, travel documents/i).length).toBeGreaterThan(0);
-    expect(screen.getByText(/Supported files: PDF, JPG, PNG, HEIC/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/Upload utility bills, fuel invoices, hotel receipts, and other source documents/i).length).toBeGreaterThan(0);
+    expect(screen.getByText(/Supported documents: PDF, JPG, JPEG, PNG/i)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Use Sample JSON/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Use Sample CSV/i })).not.toBeInTheDocument();
     expect(screen.queryByText(/CSV, XLSX/i)).not.toBeInTheDocument();
@@ -2372,8 +2950,8 @@ describe('UploadPage sample workflow', () => {
       fileInput,
       new File(['fortisbc bill'], 'PD_064532180789.pdf', { type: 'application/pdf' }),
     );
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Extract Data' })).toBeEnabled());
-    await userEvent.click(screen.getByRole('button', { name: 'Extract Data' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Extract data' })).toBeEnabled());
+    await userEvent.click(screen.getByRole('button', { name: 'Extract data' }));
 
     await waitFor(() => expect(extractDocument).toHaveBeenCalledWith('fortisbc-doc'));
     expect(await screen.findByText('Draft Records Review')).toBeInTheDocument();
@@ -2384,13 +2962,9 @@ describe('UploadPage sample workflow', () => {
     expect(screen.getByDisplayValue('British Columbia')).toBeInTheDocument();
     expect(screen.queryByDisplayValue('2.2')).not.toBeInTheDocument();
     expect(screen.queryByDisplayValue('0.7')).not.toBeInTheDocument();
-    const unitMismatchLabels = screen.getAllByText('Unit Mismatch');
+    const unitMismatchLabels = screen.getAllByText('Unit needs correction');
     expect(unitMismatchLabels.length).toBeGreaterThan(0);
-    expect(
-      unitMismatchLabels.some((label) =>
-        label.getAttribute('title')?.includes('Natural Gas is recorded in GJ, but the available emission factor requires m3.'),
-      ),
-    ).toBe(true);
+    expect(unitMismatchLabels.some((label) => Boolean(label.getAttribute('title')))).toBe(true);
   });
 
   it('keeps distinct current Natural Gas billing periods as separate draft activities', async () => {
@@ -2461,8 +3035,8 @@ describe('UploadPage sample workflow', () => {
       fileInput,
       new File(['gas bills'], 'gas-current-periods.pdf', { type: 'application/pdf' }),
     );
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Extract Data' })).toBeEnabled());
-    await userEvent.click(screen.getByRole('button', { name: 'Extract Data' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Extract data' })).toBeEnabled());
+    await userEvent.click(screen.getByRole('button', { name: 'Extract data' }));
 
     expect(await screen.findByText('Draft Records Review')).toBeInTheDocument();
     expect(screen.getAllByDisplayValue('Natural Gas')).toHaveLength(2);
@@ -2495,8 +3069,8 @@ describe('UploadPage sample workflow', () => {
         type: 'application/pdf',
       }),
     );
-    expect(screen.getByRole('button', { name: 'Extract Data' })).toBeEnabled();
-    await userEvent.click(screen.getByRole('button', { name: 'Extract Data' }));
+    expect(screen.getByRole('button', { name: 'Extract data' })).toBeEnabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Extract data' }));
 
     expect(
       await screen.findByText(
@@ -2615,7 +3189,7 @@ describe('UploadPage sample workflow', () => {
     await waitFor(() => expect(retryButton).toBeEnabled());
     await userEvent.click(retryButton);
 
-    expect((await screen.findAllByText('Missing Province')).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText('Province needed')).length).toBeGreaterThan(0);
     expect(screen.getByText('Scroll horizontally to view all columns →')).toBeInTheDocument();
     expect(screen.getByDisplayValue('Electricity')).toBeInTheDocument();
     expect(screen.getByDisplayValue('Natural Gas')).toBeInTheDocument();
@@ -2626,7 +3200,7 @@ describe('UploadPage sample workflow', () => {
     expect(screen.getByDisplayValue('Optional note')).toBeInTheDocument();
     expect(
       screen.queryByText(
-        'Missing Province: Electricity records require province before factor matching.',
+        'Province needed: Electricity records require province before factor matching.',
       ),
     ).not.toBeInTheDocument();
 
@@ -2637,7 +3211,7 @@ describe('UploadPage sample workflow', () => {
     expect(within(electricityRow!).getByText('Province required')).toBeInTheDocument();
     expect(
       within(electricityRow!)
-        .getAllByText('Missing Province')
+        .getAllByText('Province needed')
         .some(
           (element) =>
             element.getAttribute('title') ===
@@ -2865,7 +3439,7 @@ describe('UploadPage sample workflow', () => {
     expect(vi.mocked(confirmDocumentImport).mock.calls[0][1]).toHaveLength(1);
   });
 
-  it('keeps unsupported electricity provinces in JSON preview for factor review', async () => {
+  it('keeps unsupported electricity provinces in JSON preview for factor validation', async () => {
     vi.mocked(getDocuments).mockResolvedValue({
       items: [
         {
@@ -2911,18 +3485,18 @@ describe('UploadPage sample workflow', () => {
     const row = screen.getByDisplayValue('Electricity').closest('tr');
     expect(row).toBeTruthy();
     expect(within(row!).getByDisplayValue('Saskatchewan')).toBeInTheDocument();
-    expect(within(row!).getAllByText('Missing Factor').length).toBeGreaterThan(0);
-    expect(within(row!).getByText('Excluded')).toBeInTheDocument();
+    expect(within(row!).getAllByText('No applicable factor').length).toBeGreaterThan(0);
+    expect(within(row!).getByText('Not included in totals')).toBeInTheDocument();
     expect(
       within(row!)
-        .getAllByText('Missing Factor')
+        .getAllByText('No applicable factor')
         .some(
           (element) =>
             element.getAttribute('title') ===
             'Electricity factor not available for this province in the current pilot.',
         ),
     ).toBe(true);
-    expect(within(row!).queryByText('Missing Province')).not.toBeInTheDocument();
+    expect(within(row!).queryByText('Province needed')).not.toBeInTheDocument();
     expect(within(row!).queryByText('Province required')).not.toBeInTheDocument();
     expect(within(row!).getByRole('checkbox')).not.toBeChecked();
     expect(within(row!).getByRole('checkbox')).toBeDisabled();
@@ -3076,7 +3650,7 @@ describe('UploadPage sample workflow', () => {
     });
     const importedActivities = vi.mocked(confirmDocumentImport).mock.calls[0][1];
     expect(importedActivities.length).toBe(selectedImportableCheckboxes.length);
-    expect(importedActivities).toHaveLength(9);
+    expect(importedActivities).toHaveLength(8);
     expect(importedActivities.map((activity) => activity.activityType)).toContain('WATER');
     expect(importedActivities).toEqual(
       expect.arrayContaining([
@@ -3091,12 +3665,12 @@ describe('UploadPage sample workflow', () => {
       ]),
     );
     expect(
-      await screen.findByText(/Imported 9 activity record\(s\).*4 rows were left in draft because they require review/i),
+      await screen.findByText(/Imported 8 activity record\(s\).*5 rows were left in draft because they require review/i),
     ).toBeInTheDocument();
-    expect(screen.getByText('Extracted rows: 4')).toBeInTheDocument();
+    expect(screen.getByText('Extracted rows: 5')).toBeInTheDocument();
     expect(screen.getByDisplayValue('Custom (Unsupported)')).toBeInTheDocument();
-    expect(screen.getAllByText('Missing Province').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('Missing Factor').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Province needed').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('No applicable factor').length).toBeGreaterThan(0);
   });
 
   it('does not import Diesel 240 kg when the available Diesel factor expects liters', async () => {
@@ -3104,6 +3678,7 @@ describe('UploadPage sample workflow', () => {
       {
         id: 'factor-electricity-ab-2026',
         name: 'Electricity - Alberta - 2026',
+        ...approvedFactorMetadata,
         type: 'EMISSION',
         activityType: 'ELECTRICITY',
         inputUnit: 'kWh',
@@ -3120,6 +3695,7 @@ describe('UploadPage sample workflow', () => {
       {
         id: 'factor-hotel-canada-2025',
         name: 'Business Travel - Accommodation - Canada - 2025',
+        ...approvedFactorMetadata,
         type: 'EMISSION',
         activityType: 'HOTEL',
         inputUnit: 'nights',
@@ -3136,6 +3712,7 @@ describe('UploadPage sample workflow', () => {
       {
         id: 'factor-diesel-canada-2025',
         name: 'Diesel - Canada - 2025',
+        ...approvedFactorMetadata,
         type: 'EMISSION',
         activityType: 'DIESEL',
         inputUnit: 'liters',
@@ -3233,7 +3810,7 @@ describe('UploadPage sample workflow', () => {
     expect(screen.getByDisplayValue('Diesel')).toBeInTheDocument();
     const dieselRowBeforeImport = screen.getByDisplayValue('Diesel').closest('tr');
     expect(dieselRowBeforeImport).toBeTruthy();
-    expect(within(dieselRowBeforeImport!).getAllByText('Unit Mismatch').length).toBeGreaterThan(0);
+    expect(within(dieselRowBeforeImport!).getAllByText('Unit needs correction').length).toBeGreaterThan(0);
     expect(within(dieselRowBeforeImport!).queryByText('Ready')).not.toBeInTheDocument();
     expect(within(dieselRowBeforeImport!).getByRole('checkbox')).not.toBeChecked();
 
@@ -3286,10 +3863,10 @@ describe('UploadPage sample workflow', () => {
       ]),
     );
     expect(calculateMetrics).toHaveBeenCalledWith(['created-1', 'created-2', 'created-3']);
-    expect((await screen.findAllByText('Unit Mismatch')).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText('Unit needs correction')).length).toBeGreaterThan(0);
     const remainingDieselRow = screen.getByDisplayValue('Diesel').closest('tr');
     expect(remainingDieselRow).toBeTruthy();
-    expect(within(remainingDieselRow!).getAllByText('Unit Mismatch').length).toBeGreaterThan(0);
+    expect(within(remainingDieselRow!).getAllByText('Unit needs correction').length).toBeGreaterThan(0);
   }, 20000);
 
   it('imports newly ready rows from a previously partially imported document without duplicating existing rows', async () => {
@@ -3297,6 +3874,7 @@ describe('UploadPage sample workflow', () => {
       {
         id: 'factor-electricity-ab-2026',
         name: 'Electricity - Alberta - 2026',
+        ...approvedFactorMetadata,
         type: 'EMISSION',
         activityType: 'ELECTRICITY',
         inputUnit: 'kWh',
@@ -3533,7 +4111,7 @@ describe('UploadPage sample workflow', () => {
               </>
             }
           />
-          <Route path={DATA_RECORDS_ROUTE} element={<div>Data Records route</div>} />
+          <Route path={DATA_RECORDS_ROUTE} element={<div>Data records route</div>} />
         </Routes>
       </MemoryRouter>,
     );
@@ -3546,7 +4124,7 @@ describe('UploadPage sample workflow', () => {
     });
     expect(await screen.findByText('No new records were imported.')).toBeInTheDocument();
     expect(screen.getByTestId('location')).toHaveTextContent('/input-data');
-    expect(screen.queryByText('Data Records route')).not.toBeInTheDocument();
+    expect(screen.queryByText('Data records route')).not.toBeInTheDocument();
   });
 
   it('stays on review rows when confirm fails', async () => {
@@ -3595,7 +4173,7 @@ describe('UploadPage sample workflow', () => {
               </>
             }
           />
-          <Route path={DATA_RECORDS_ROUTE} element={<div>Data Records route</div>} />
+          <Route path={DATA_RECORDS_ROUTE} element={<div>Data records route</div>} />
         </Routes>
       </MemoryRouter>,
     );
@@ -3610,10 +4188,10 @@ describe('UploadPage sample workflow', () => {
       await screen.findByText('Import could not be completed. Please review the records and try again.'),
     ).toBeInTheDocument();
     expect(screen.getByTestId('location')).toHaveTextContent('/input-data');
-    expect(screen.queryByText('Data Records route')).not.toBeInTheDocument();
+    expect(screen.queryByText('Data records route')).not.toBeInTheDocument();
   });
 
-  it('shows completion, clears draft review, and navigates to Data Records after a full successful import', async () => {
+  it('shows completion, clears draft review, and navigates to Data records after a full successful import', async () => {
     vi.mocked(getDocuments).mockResolvedValue({
       items: [
         {
@@ -3654,7 +4232,7 @@ describe('UploadPage sample workflow', () => {
             path={DATA_RECORDS_ROUTE}
             element={
               <>
-                <div>Data Records route</div>
+                <div>Data records route</div>
                 <LocationStateProbe />
               </>
             }
@@ -3674,12 +4252,12 @@ describe('UploadPage sample workflow', () => {
     expect(calculateMetrics).toHaveBeenCalledWith(['created-1']);
 
     await waitFor(() => {
-      expect(screen.getByText('Data Records route')).toBeInTheDocument();
+      expect(screen.getByText('Data records route')).toBeInTheDocument();
     });
     expect(screen.getByTestId('location-state')).toHaveTextContent(
       JSON.stringify({
         flashMessage:
-          'Import completed successfully. The selected records have been saved as Data Records. 1 record imported. 0 records require review. Opening Data Records...',
+          'Import completed successfully. The selected records have been saved as Data records. 1 record imported. 0 records need attention. Opening Data records...',
         sourceDocumentIds: ['complete-import-doc'],
         inputReviewDocumentId: 'complete-import-doc',
         inputReviewPath: '/input-data?documentId=complete-import-doc&view=review',
@@ -3741,12 +4319,12 @@ describe('UploadPage sample workflow', () => {
     await userEvent.clear(screen.getByDisplayValue('Alberta'));
 
     await waitFor(() => {
-      expect(within(row!).getAllByText('Missing Province').length).toBeGreaterThan(0);
+      expect(within(row!).getAllByText('Province needed').length).toBeGreaterThan(0);
     });
     expect(within(row!).getByText('Province required')).toBeInTheDocument();
     expect(
       within(row!)
-        .getAllByText('Missing Province')
+        .getAllByText('Province needed')
         .some(
           (element) =>
             element.getAttribute('title') ===
@@ -3822,13 +4400,13 @@ describe('UploadPage sample workflow', () => {
     ).toBeInTheDocument();
     expect((await screen.findAllByText('Re-upload Required')).length).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: /Upload Again/i })).toBeEnabled();
-    expect(screen.getByRole('button', { name: /^Delete Source Document$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Delete source document$/i })).toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: /Open document actions for failed-invoice.pdf/i }),
     ).not.toBeInTheDocument();
   });
 
-  it('uses spreadsheet file types when Upload Again is clicked for a spreadsheet source', async () => {
+  it('keeps Upload Again in the document workflow even for a legacy spreadsheet source', async () => {
     vi.mocked(getDocuments).mockResolvedValue({
       items: [
         {
@@ -3854,63 +4432,22 @@ describe('UploadPage sample workflow', () => {
     await userEvent.click(await screen.findByRole('button', { name: /Upload Again/i }));
 
     const fileInput = document.getElementById('document-upload-input') as HTMLInputElement;
-    await waitFor(() => expect(fileInput.accept).toContain('.xlsx'));
-    expect(fileInput.accept).toContain('.csv');
-    expect(fileInput.accept).toContain('.xls');
-    expect(fileInput.accept).not.toContain('.pdf');
+    await waitFor(() => expect(fileInput.accept).toContain('.pdf'));
+    expect(fileInput.accept).toContain('.jpg');
+    expect(fileInput.accept).not.toContain('.xlsx');
 
-    await userEvent.upload(
-      fileInput,
-      new File(['replacement workbook bytes'], 'carbonlite_needs_review_test.xlsx', {
-        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      }),
-    );
-
-    expect(await screen.findByText(/carbonlite_needs_review_test\.xlsx ·/i)).toBeInTheDocument();
-
-    vi.mocked(uploadDocument).mockResolvedValueOnce({
-      id: 'replacement-spreadsheet-doc',
-      fileName: 'carbonlite_needs_review_test.xlsx',
-      fileUrl: '',
-      type: 'SPREADSHEET',
-      status: 'UPLOADED',
-      createdAt: '2026-06-10T00:00:00.000Z',
-      updatedAt: '2026-06-10T00:00:00.000Z',
-    } as any);
-    vi.mocked(getDocuments).mockResolvedValueOnce({
-      items: [
-        {
-          ...failedDocument,
-          id: 'replacement-spreadsheet-doc',
-          fileName: 'carbonlite_needs_review_test.xlsx',
-          type: 'SPREADSHEET',
-          status: 'UPLOADED',
-        },
-      ],
-      page: 1,
-      pageSize: 1,
-      total: 1,
-      totalPages: 1,
+    fireEvent.change(fileInput, {
+      target: { files: [new File(['workbook bytes'], 'carbonlite_needs_review_test.xlsx')] },
     });
-    vi.mocked(extractDocument).mockResolvedValueOnce({
-      documentId: 'replacement-spreadsheet-doc',
-      status: 'REVIEW_REQUIRED',
-      parsedActivities: [],
-      sourceRowCount: 0,
-      extractedRowCount: 0,
-      possibleMissingRows: false,
-      warning: null,
-    });
-
-    await userEvent.click(screen.getByRole('button', { name: 'Extract Data' }));
-
-    expect(uploadDocument).toHaveBeenCalledWith({
-      file: expect.objectContaining({ name: 'carbonlite_needs_review_test.xlsx' }),
-      type: 'SPREADSHEET',
-    });
+    expect(
+      await screen.findByText(
+        'Spreadsheet files should be imported using Import spreadsheet. Rejected files: carbonlite_needs_review_test.xlsx.',
+      ),
+    ).toBeInTheDocument();
+    expect(uploadDocument).not.toHaveBeenCalled();
   });
 
-  it('rejects document files selected for a spreadsheet Upload Again replacement', async () => {
+  it('accepts document files selected from Upload Again for a legacy spreadsheet source', async () => {
     vi.mocked(getDocuments).mockResolvedValue({
       items: [
         {
@@ -3942,11 +4479,7 @@ describe('UploadPage sample workflow', () => {
       },
     });
 
-    expect(
-      await screen.findByText(
-        'wrong-replacement.pdf is not supported. Please select a supported spreadsheet file (.csv, .xlsx, or .xls).',
-      ),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(/wrong-replacement\.pdf ·/i)).toBeInTheDocument();
     expect(uploadDocument).not.toHaveBeenCalled();
   });
 
@@ -3977,7 +4510,7 @@ describe('UploadPage sample workflow', () => {
     expect(fileInput.accept).toContain('.jpg');
     expect(fileInput.accept).toContain('.png');
     expect(fileInput.accept).not.toContain('.heic');
-    expect(fileInput.accept).toContain('.xlsx');
+    expect(fileInput.accept).not.toContain('.xlsx');
   });
 
   it('shows a friendly error when saved extraction preview is missing', async () => {

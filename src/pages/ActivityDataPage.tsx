@@ -18,8 +18,10 @@ import {
 import {
   canClearActivityRecords as canClearActivityRecordsForUser,
   canManageActivityRecords,
+  canResetDemoData as canResetDemoDataForUser,
   canSetFacilityForActivityRecords,
   canSetProvinceForActivityRecords,
+  isPlatformAdmin,
 } from '../utils/permissions';
 import {
   getCurrentUser,
@@ -86,6 +88,15 @@ import {
   isMissingProvince,
   normalizeProvince as normalizeSetProvince,
 } from '../utils/activityRecordHelpers';
+import {
+  getElectricityAccountingMethodLabel,
+  hasLocationBasedScope2Evidence,
+  LOCATION_BASED_SCOPE_2_LABEL,
+} from '../reports/domain/buildScope2Accounting';
+import {
+  formatCustomerStatusLabel,
+  getCustomerStatusMessage,
+} from '../utils/customerStatusPresentation';
 
 const PAGE_SIZE = 15;
 const RESET_DEMO_DATA_CONFIRMATION = 'RESET DEMO DATA';
@@ -102,9 +113,9 @@ const ACTIVITY_TABLE_COLUMNS = [
   { key: 'unit', label: 'Unit' },
   { key: 'country', label: 'Country' },
   { key: 'province', label: 'Province' },
-  { key: 'facility', label: 'Site / Facility' },
+  { key: 'facility', label: 'Site / facility' },
   { key: 'source', label: 'Source' },
-  { key: 'sourceReference', label: 'Source Reference' },
+  { key: 'sourceReference', label: 'Source reference' },
 ] as const;
 
 type ActivityTableColumnKey = (typeof ACTIVITY_TABLE_COLUMNS)[number]['key'];
@@ -260,6 +271,8 @@ const canSetProvinceOnActivityRecords = canSetProvinceForActivityRecords(current
 const canSelectActivityRecords =
   canEditActivityRecords || canSetProvinceOnActivityRecords || canSetFacilityOnActivityRecords;
 const canClearActivityRecords = canClearActivityRecordsForUser(currentUser);
+const canResetDemoData = canResetDemoDataForUser(currentUser);
+const isPlatformAdministrator = isPlatformAdmin(currentUser);
 const isPilotReviewerAccount = currentUser?.accountType === 'PILOT_REVIEWER';
 const selectedIdSet = useMemo(
   () => new Set(selectedIds.map(normalizeRecordId).filter(Boolean)),
@@ -832,6 +845,12 @@ function handleExportRecords(scope: 'all' | 'filtered' | 'selected') {
     return;
   }
 
+  const exportOrganizationId = getOrganizationId(getCurrentUser());
+  if (!exportOrganizationId || recordsToExport.some((record) => record.organizationId !== exportOrganizationId)) {
+    setError('The active workspace changed. Reload the records before exporting.');
+    return;
+  }
+
   try {
     downloadRecordsCsv(recordsToExport, scope);
     setSuccessMessage('Export prepared.');
@@ -1005,7 +1024,7 @@ function hasStoredMissingFactorStatus(row: ActivityDataItem) {
   return [
     row.matchingStatus,
     row.calculationStatus,
-  ].some((status) => normalizeStoredStatus(status).includes('MISSING_FACTOR'));
+  ].some((status) => ['MISSING_FACTOR', 'NO_FACTOR_FOUND', 'FACTOR_NOT_APPROVED'].includes(normalizeStoredStatus(status)));
 }
 
 function hasStoredUnitMismatchStatus(row: ActivityDataItem) {
@@ -1084,7 +1103,7 @@ function buildMatchedActivityRecordNote(
     row.notes && !/missing factor|no conversion factor|no emission factor/i.test(row.notes)
       ? row.notes
       : '',
-    `Calculation status: Calculated.${fallbackText}`,
+    `Calculated.${fallbackText}`,
     `Matched factor: ${getShortFactorName(match)} (${getFactorValue(match.factor)}).`,
     `Calculated emissions: ${emissionsText} kgCO2e.`,
   ].filter(Boolean).join(' ');
@@ -1099,17 +1118,16 @@ function buildUnmatchedActivityRecordNote(
     : '';
 
   const details: Record<typeof label, string> = {
-    'Missing Province': 'Electricity requires province before factor matching.',
-    'Missing Factor': 'No matching emission factor is available for this record.',
-    'Invalid Unit': 'Unit must be normalized before calculation.',
-    'Unit Mismatch': 'A matching activity factor exists, but it uses a different unit.',
+    'Missing Province': getCustomerStatusMessage('MISSING_PROVINCE', { activityType: row.activityType }),
+    'Missing Factor': getCustomerStatusMessage('MISSING_FACTOR', { activityType: row.activityType }),
+    'Invalid Unit': getCustomerStatusMessage('INVALID_UNIT', { activityType: row.activityType }),
+    'Unit Mismatch': getCustomerStatusMessage('UNIT_MISMATCH', { activityType: row.activityType }),
     'Tracked Metric': 'Tracked only and excluded from GHG totals.',
     'Requires Review': 'Required fields must be completed before calculation.',
   };
 
   return [
     retainedNotes,
-    `Calculation status: ${label}.`,
     details[label],
   ].filter(Boolean).join(' ');
 }
@@ -1291,28 +1309,31 @@ function getActivityRecordQuality(
 
   if (activityType === 'ELECTRICITY' && isMissingProvinceValue(getRecordProvinceValue(row))) {
     return {
-      label: 'Missing Province',
+      label: 'Province needed',
       filterKey: 'missing-jurisdiction',
       tone: 'warning' as const,
-      title: 'Electricity emissions require a province-specific factor. Please select the province where the electricity was used.',
+      title: getCustomerStatusMessage('MISSING_PROVINCE', { activityType }),
     };
   }
 
   if (hasStoredUnitMismatchStatus(row)) {
     return {
-      label: 'Unit Mismatch',
+      label: 'Unit needs correction',
       filterKey: 'invalid-unit',
       tone: 'warning' as const,
-      title: row.calculationMessage || 'A matching activity factor exists, but it uses a different unit.',
+      title: getCustomerStatusMessage(row.calculationStatus || row.matchingStatus || 'UNIT_MISMATCH', {
+        activityType,
+        quantity: row.quantity,
+      }),
     };
   }
 
   if (normalizedUnit.status === 'invalid') {
     return {
-      label: 'Invalid Unit',
+      label: 'Unit needs correction',
       filterKey: 'invalid-unit',
       tone: 'warning' as const,
-      title: 'Invalid unit. Please review this record before calculation.',
+      title: getCustomerStatusMessage('INVALID_UNIT', { activityType, quantity: row.quantity }),
     };
   }
 
@@ -1346,11 +1367,14 @@ function getActivityRecordQuality(
   }
 
   if (hasStoredMissingFactorStatus(row)) {
+    const factorStatus = [row.matchingStatus, row.calculationStatus]
+      .map(normalizeStoredStatus)
+      .find((status) => ['FACTOR_NOT_APPROVED', 'MISSING_FACTOR', 'NO_FACTOR_FOUND'].includes(status)) || 'MISSING_FACTOR';
     return {
-      label: 'Missing Factor',
+      label: formatCustomerStatusLabel(factorStatus),
       filterKey: 'missing-factor',
       tone: 'warning' as const,
-      title: 'No matching emission factor is available yet.',
+      title: getCustomerStatusMessage(factorStatus, { activityType, quantity: row.quantity }),
     };
   }
 
@@ -1393,22 +1417,18 @@ function getActivityRecordQuality(
 
     if (compatibleUnits.length > 0) {
       return {
-        label: 'Unit Mismatch',
+        label: 'Unit needs correction',
         filterKey: 'invalid-unit',
         tone: 'warning' as const,
-        title: buildFactorUnitMismatchMessage({
-          activityType,
-          inputUnit: normalizedUnit.value,
-          availableUnits: compatibleUnits,
-        }),
+        title: getCustomerStatusMessage('UNIT_MISMATCH', { activityType, quantity: row.quantity }),
       };
     }
 
     return {
-      label: 'Missing Factor',
+      label: 'No applicable factor',
       filterKey: 'missing-factor',
       tone: 'warning' as const,
-      title: 'No matching emission factor is available yet.',
+      title: getCustomerStatusMessage('MISSING_FACTOR', { activityType, quantity: row.quantity }),
     };
   }
 
@@ -1416,7 +1436,7 @@ function getActivityRecordQuality(
     label: 'Ready for Calculation',
     filterKey: 'ready',
     tone: 'success' as const,
-    title: 'This record has the required fields for calculation review.',
+    title: 'This record has the required fields for calculation results.',
   };
 }
 
@@ -1491,7 +1511,7 @@ function normalizeSourceReferenceValue(
 ) {
   const value = String(sourceReference ?? '').trim();
   if (!value) return '';
-  if (/^source review required$/i.test(value)) return '';
+  if (/^source information needed$/i.test(value)) return '';
   if (sourceFileName && value.toLowerCase() === sourceFileName.trim().toLowerCase()) return '';
   return value;
 }
@@ -1501,7 +1521,7 @@ function formatActivitySourceReviewStatus(row: ActivityDataItem) {
   if (!rawStatus) return '';
 
   const normalized = rawStatus.replace(/[_-]+/g, ' ').trim().toLowerCase();
-  if (normalized === 'review required' || normalized === 'source review required') {
+  if (normalized === 'review required' || normalized === 'source information needed') {
     return 'Review required';
   }
   if (normalized === 'needs review') return 'Needs review';
@@ -1551,6 +1571,10 @@ function getSetFacilityDisabledReason(input: {
 function formatStoredStatusValue(value: unknown) {
   const normalized = normalizeStoredStatus(value as string | null | undefined);
   return normalized || '-';
+}
+
+function formatCustomerStoredStatusValue(value: unknown) {
+  return formatCustomerStatusLabel(value as string | null | undefined) || '-';
 }
 
 function formatCalculatedEmissionValue(value: unknown) {
@@ -1697,7 +1721,7 @@ async function handleBulkApplyFacility() {
     setBulkFacility('');
     setActiveBulkAction(null);
     setSuccessMessage(
-      `Site / Facility updated for ${updatedCount} record${updatedCount === 1 ? '' : 's'}.`,
+      `Site / facility updated for ${updatedCount} record${updatedCount === 1 ? '' : 's'}.`,
     );
     window.sessionStorage.setItem('carbonliteMetricsStale', 'true');
     window.dispatchEvent(new Event('carbonlite:metrics-stale'));
@@ -1771,7 +1795,7 @@ async function handleBulkApplyProvince() {
       title: 'Update province?',
       message:
         `${existingProvinceRecordLabel}\nTheir existing province will be replaced with ${bulkProvince}.\n\nContinue?`,
-      confirmLabel: 'Update Province',
+      confirmLabel: 'Update province',
       cancelLabel: 'Cancel',
     });
 
@@ -2223,7 +2247,7 @@ function renderViewedRecordModal() {
         <div style={detailsModalHeaderStyle}>
           <div>
             <h2 id="activity-record-details-title" style={detailsModalTitleStyle}>
-              Activity Record Details
+              Activity record details
             </h2>
             <p style={detailsModalSubtitleStyle}>
               {formatActivityTypeValue(viewedRecord.activityType)} ·{' '}
@@ -2243,52 +2267,76 @@ function renderViewedRecordModal() {
         <div style={detailsModalBodyStyle}>
           <div style={detailsModalGridStyle}>
             <DetailsField label="Status" value={quality.label} />
-            <DetailsField label="Canonical Matching Status" value={formatStoredStatusValue(viewedRecord.matchingStatus)} />
-            <DetailsField label="Report Treatment" value={formatStoredStatusValue(viewedRecord.reportTreatment)} />
-            <DetailsField label="Calculation Status" value={formatStoredStatusValue(viewedRecord.calculationStatus)} />
-            <DetailsField label="Scope" value={formatStoredStatusValue(viewedRecord.scope || inferDefaultScope(normalizedActivityType))} />
-            <DetailsField label="Activity Type" value={formatActivityTypeValue(viewedRecord.activityType)} />
+            <DetailsField label="Factor matching" value={formatCustomerStoredStatusValue(viewedRecord.matchingStatus)} />
+            <DetailsField label="Totals treatment" value={formatCustomerStoredStatusValue(viewedRecord.reportTreatment)} />
+            <DetailsField label="Calculation status" value={formatCustomerStoredStatusValue(viewedRecord.calculationStatus)} />
+            {isPlatformAdministrator ? (
+              <>
+                <DetailsField label="Internal matching code" value={formatStoredStatusValue(viewedRecord.matchingStatus)} />
+                <DetailsField label="Internal totals code" value={formatStoredStatusValue(viewedRecord.reportTreatment)} />
+                <DetailsField label="Internal calculation code" value={formatStoredStatusValue(viewedRecord.calculationStatus)} />
+              </>
+            ) : null}
+            <DetailsField
+              label="Scope"
+              value={hasLocationBasedScope2Evidence({
+                activityType: viewedRecord.activityType,
+                factorName: viewedRecord.matchedFactorName,
+                sourceDocument: viewedRecord.matchedFactorSourceDocument,
+              }) ? LOCATION_BASED_SCOPE_2_LABEL : formatStoredStatusValue(viewedRecord.scope || inferDefaultScope(normalizedActivityType))}
+            />
+            {normalizedActivityType === 'ELECTRICITY' ? (
+              <DetailsField
+                label="Accounting method"
+                value={getElectricityAccountingMethodLabel({
+                  activityType: viewedRecord.activityType,
+                  factorName: viewedRecord.matchedFactorName,
+                  sourceDocument: viewedRecord.matchedFactorSourceDocument,
+                })}
+              />
+            ) : null}
+            <DetailsField label="Activity type" value={formatActivityTypeValue(viewedRecord.activityType)} />
             <DetailsField label="Quantity" value={formatRequiredRecordValue(viewedRecord.quantity)} />
             <DetailsField label="Unit" value={formatRecordUnit(viewedRecord.unit)} />
             <DetailsField label="Date" value={formatRequiredRecordValue(formatDateOnly(viewedRecord.recordDate))} />
-            <DetailsField label="Record Year" value={formatOptionalRecordValue(getActivityRecordYear(viewedRecord))} />
+            <DetailsField label="Record year" value={formatOptionalRecordValue(getActivityRecordYear(viewedRecord))} />
             <DetailsField label="Country" value={formatOptionalRecordValue(viewedRecord.jurisdictionCountry)} />
             <DetailsField
               label="Province"
               value={formatOptionalRecordValue(normalizeProvinceValue(viewedRecord.jurisdictionRegion))}
             />
-            <DetailsField label="Site / Facility" value={formatSiteFacilityValue(viewedRecord)} />
-            <DetailsField label="Created Source" value={formatActivitySourceType(viewedRecord)} />
-            <DetailsField label="Source File" value={formatActivitySourceFile(viewedRecord)} />
+            <DetailsField label="Site / facility" value={formatSiteFacilityValue(viewedRecord)} />
+            <DetailsField label="Created source" value={formatActivitySourceType(viewedRecord)} />
+            <DetailsField label="Source file" value={formatActivitySourceFile(viewedRecord)} />
             <DetailsField
-              label="Source Reference"
+              label="Source reference"
               value={formatActivitySourceReference(viewedRecord)}
               fullWidth
             />
             {formatActivitySourceReviewStatus(viewedRecord) ? (
               <DetailsField
-                label="Source Review"
+                label="Source data status"
                 value={formatActivitySourceReviewStatus(viewedRecord)}
               />
             ) : null}
-            <DetailsField label="Matched Factor Name" value={formatOptionalRecordValue(getFactorDisplayName(viewedRecord.matchedFactorName) || (matchedFactor ? getShortFactorName(matchedFactor) : null))} />
-            <DetailsField label="Matched Factor Value" value={formatOptionalRecordValue(viewedRecord.matchedFactorValue ?? matchedFactorSnapshot.matchedFactorValue)} />
-            <DetailsField label="Matched Factor Unit" value={formatOptionalRecordValue(viewedRecord.matchedFactorUnit ?? matchedFactorSnapshot.matchedFactorUnit)} />
-            <DetailsField label="Matched Factor Source Year" value={formatOptionalRecordValue(viewedRecord.matchedFactorSourceYear ?? matchedFactor?.factorYear)} />
-            <DetailsField label="Matched Factor Version" value={formatOptionalRecordValue(getDisplayFactorVersion({ factorVersion: viewedRecord.matchedFactorVersion ?? matchedFactorSnapshot.matchedFactorVersion, sourceDocument: viewedRecord.matchedFactorSourceDocument ?? matchedFactorSnapshot.matchedFactorSourceDocument }))} />
-            <DetailsField label="Source Authority" value={formatOptionalRecordValue(viewedRecord.matchedFactorSourceAuthority ?? matchedFactorSnapshot.matchedFactorSourceAuthority)} />
-            <DetailsField label="Source Document" value={formatOptionalRecordValue(viewedRecord.matchedFactorSourceDocument ?? matchedFactorSnapshot.matchedFactorSourceDocument)} />
+            <DetailsField label="Matched factor name" value={formatOptionalRecordValue(getFactorDisplayName(viewedRecord.matchedFactorName) || (matchedFactor ? getShortFactorName(matchedFactor) : null))} />
+            <DetailsField label="Matched factor value" value={formatOptionalRecordValue(viewedRecord.matchedFactorValue ?? matchedFactorSnapshot.matchedFactorValue)} />
+            <DetailsField label="Matched factor unit" value={formatOptionalRecordValue(viewedRecord.matchedFactorUnit ?? matchedFactorSnapshot.matchedFactorUnit)} />
+            <DetailsField label="Matched factor source year" value={formatOptionalRecordValue(viewedRecord.matchedFactorSourceYear ?? matchedFactor?.factorYear)} />
+            <DetailsField label="Matched factor version" value={formatOptionalRecordValue(getDisplayFactorVersion({ factorVersion: viewedRecord.matchedFactorVersion ?? matchedFactorSnapshot.matchedFactorVersion, sourceDocument: viewedRecord.matchedFactorSourceDocument ?? matchedFactorSnapshot.matchedFactorSourceDocument }))} />
+            <DetailsField label="Source authority" value={formatOptionalRecordValue(viewedRecord.matchedFactorSourceAuthority ?? matchedFactorSnapshot.matchedFactorSourceAuthority)} />
+            <DetailsField label="Source document" value={formatOptionalRecordValue(viewedRecord.matchedFactorSourceDocument ?? matchedFactorSnapshot.matchedFactorSourceDocument)} />
             <DetailsField label="Source URL" value={formatOptionalRecordValue(viewedRecord.matchedFactorSourceUrl ?? matchedFactorSnapshot.matchedFactorSourceUrl)} fullWidth />
             <DetailsField label="Verification" value={formatOptionalRecordValue(formatCredibilityLabel(factorVerificationStatus))} />
             <DetailsField label="Confidence" value={formatOptionalRecordValue(formatCredibilityLabel(factorConfidenceLevel))} />
-            <DetailsField label="Credibility Notes" value={formatOptionalRecordValue(credibilityBadges.join(' · '))} fullWidth />
+            <DetailsField label="Credibility notes" value={formatOptionalRecordValue(credibilityBadges.join(' · '))} fullWidth />
             <DetailsField label="Assumptions" value={formatOptionalRecordValue(factorAssumptions)} fullWidth />
-            <DetailsField label="Factor Selection Reason" value={formatOptionalRecordValue(viewedRecord.factorSelectionReason ?? matchedFactorSnapshot.factorSelectionReason)} />
-            <DetailsField label="Factor Selection Explanation" value={formatOptionalRecordValue(viewedRecord.factorSelectionExplanation ?? matchedFactorSnapshot.factorSelectionExplanation)} fullWidth />
-            <DetailsField label="Calculated Emissions" value={formatCalculatedEmissionValue(calculatedEmission)} />
-            <DetailsField label="Calculation Message" value={formatOptionalRecordValue(viewedRecord.calculationMessage)} fullWidth />
-            <DetailsField label="Created At" value={formatOptionalRecordValue(viewedRecord.createdAt)} />
-            <DetailsField label="Updated At" value={formatOptionalRecordValue(viewedRecord.updatedAt)} />
+            <DetailsField label="Factor selection reason" value={formatOptionalRecordValue(viewedRecord.factorSelectionReason ?? matchedFactorSnapshot.factorSelectionReason)} />
+            <DetailsField label="Factor selection explanation" value={formatOptionalRecordValue(viewedRecord.factorSelectionExplanation ?? matchedFactorSnapshot.factorSelectionExplanation)} fullWidth />
+            <DetailsField label="Calculated emissions" value={formatCalculatedEmissionValue(calculatedEmission)} />
+            <DetailsField label="Calculation message" value={formatOptionalRecordValue(viewedRecord.calculationMessage)} fullWidth />
+            <DetailsField label="Created at" value={formatOptionalRecordValue(viewedRecord.createdAt)} />
+            <DetailsField label="Updated at" value={formatOptionalRecordValue(viewedRecord.updatedAt)} />
             <DetailsField label="Notes" value={formatOptionalRecordValue(viewedRecord.notes)} fullWidth />
           </div>
         </div>
@@ -2312,7 +2360,7 @@ function closeClearRecordsModal() {
 }
 
 async function handleClearActivityRecords() {
-  if (!canClearActivityRecords) {
+  if (!canResetDemoData) {
     setError('You do not have permission to perform this action.');
     return;
   }
@@ -2352,7 +2400,7 @@ async function handleClearActivityRecords() {
 }
 
 function renderClearRecordsModal() {
-  if (!isClearRecordsModalOpen) return null;
+  if (!isClearRecordsModalOpen || !canResetDemoData) return null;
 
   const canConfirm =
     clearRecordsConfirmation === RESET_DEMO_DATA_CONFIRMATION &&
@@ -2370,7 +2418,7 @@ function renderClearRecordsModal() {
         <div style={detailsModalHeaderStyle}>
           <div>
             <h2 id="clear-activity-records-title" style={detailsModalTitleStyle}>
-              Reset Demo Data
+              Reset demo data
             </h2>
             <p style={detailsModalSubtitleStyle}>Advanced company data action</p>
           </div>
@@ -2413,7 +2461,7 @@ function renderClearRecordsModal() {
               disabled={!canConfirm}
               style={clearRecordsConfirmButtonStyle(canConfirm)}
             >
-              {isClearingRecords ? 'Resetting...' : 'Reset Demo Data'}
+              {isClearingRecords ? 'Resetting...' : 'Reset demo data'}
             </button>
           </div>
         </div>
@@ -2466,18 +2514,19 @@ if (import.meta.env.DEV) {
 
   return (
     <div style={{ padding: 24, maxWidth: 1100, margin: '0 auto' }}>
-      <PageHeader title="Data Records" />
+      <PageHeader title="Data records" />
       {canEditActivityRecords ? (
         <button
           type="button"
           onClick={() => navigate('/input-data', { state: { focusInputMethod: 'manual' } })}
-          style={{ ...primaryActionBtn, marginBottom: 20 }}
+          style={{ ...secondaryActionBtn, marginBottom: 20 }}
+          title="Go to step 2 · Add data"
         >
-          Add data
+          Add more data
         </button>
       ) : (
         <div style={readOnlyNoticeStyle}>
-          Read-only access: you can view activity records, Calculation Review, and Reports, but cannot import, edit, delete, or clear records.
+          Read-only access: you can view activity records, Calculation Results, and Reports, but cannot import, edit, delete, or clear records.
         </div>
       )}
       {/* ⭐ Summary 卡片 */}
@@ -2489,8 +2538,8 @@ if (import.meta.env.DEV) {
           marginBottom: 24,
         }}
       >
-        <Card title="Total Activity Records" value={summaryCardPlaceholder ?? items.length} icon="📄" />
-        <Card title="Manual Entries" value={summaryCardPlaceholder ?? items.filter(i => i.sourceType === 'MANUAL').length} icon="✍️" />
+        <Card title="Total activity records" value={summaryCardPlaceholder ?? items.length} icon="📄" />
+        <Card title="Manual entries" value={summaryCardPlaceholder ?? items.filter(i => i.sourceType === 'MANUAL').length} icon="✍️" />
         <Card title="Imported" value={summaryCardPlaceholder ?? items.filter(i => i.sourceType !== 'MANUAL').length} icon="📥" />
       </div>
       {loading ? (
@@ -2526,10 +2575,12 @@ if (import.meta.env.DEV) {
         <section style={advancedActionsStyle} aria-labelledby="advanced-actions-title">
           <div>
             <h2 id="advanced-actions-title" style={advancedActionsTitleStyle}>
-              Advanced Actions
+              Advanced actions
             </h2>
             <p style={advancedActionsTextStyle}>
-              Admin-only data management for pilot resets in the current company.
+              {canResetDemoData
+                ? 'Admin-only data management for pilot resets in the current company.'
+                : 'Organization admin tools for recalculating activity records.'}
             </p>
           </div>
           <div style={advancedActionsButtonGroupStyle}>
@@ -2539,23 +2590,25 @@ if (import.meta.env.DEV) {
               disabled={isRecalculatingRecords || items.length === 0}
               style={recalculateRecordsButtonStyle(isRecalculatingRecords || items.length === 0)}
             >
-              {isRecalculatingRecords ? 'Recalculating...' : 'Recalculate Activity Records'}
+              {isRecalculatingRecords ? 'Recalculating...' : 'Recalculate activity records'}
             </button>
-            <button
-              type="button"
-              onClick={() => setIsClearRecordsModalOpen(true)}
-              disabled={isClearingRecords}
-              style={clearRecordsButtonStyle}
-            >
-              Reset Demo Data
-            </button>
+            {canResetDemoData ? (
+              <button
+                type="button"
+                onClick={() => setIsClearRecordsModalOpen(true)}
+                disabled={isClearingRecords}
+                style={clearRecordsButtonStyle}
+              >
+                Reset demo data
+              </button>
+            ) : null}
           </div>
         </section>
       ) : null}
       {/* ⭐ Table */}
       <div style={tableCard}>
         <div style={tableHeaderRowStyle}>
-          <h2 style={{ margin: 0 }}>Activity Records</h2>
+          <h2 style={{ margin: 0 }}>Activity records</h2>
         </div>
 
         <div style={tableToolbarStyle} aria-label="Activity records toolbar">
@@ -2570,7 +2623,7 @@ if (import.meta.env.DEV) {
                 >
                   <option value="all">All records</option>
                   <option value="ready">Calculated records</option>
-                  <option value="requires-review">Records requiring review</option>
+                  <option value="requires-review">Records needing attention</option>
                   <option value="tracked-metric">Tracked metrics</option>
                   <option value="missing-factor">Missing factor records</option>
                   <option value="missing-jurisdiction">Missing province records</option>
@@ -2627,7 +2680,7 @@ if (import.meta.env.DEV) {
                   onClick={() => setIsExportMenuOpen((current) => !current)}
                   style={secondaryActionBtn}
                 >
-                  Export Records
+                  Export records
                 </button>
                 {isExportMenuOpen ? (
                   <div
@@ -2674,7 +2727,7 @@ if (import.meta.env.DEV) {
                 aria-label="Generate report from selected records"
                 style={generateReportButtonStyle(selectedIds.length)}
               >
-                Generate Report
+                Generate report
               </button>
             </div>
           </div>
@@ -2690,7 +2743,7 @@ if (import.meta.env.DEV) {
                     aria-pressed={activeBulkAction === 'site'}
                     style={bulkToolbarButtonStyle(activeBulkAction === 'site')}
                   >
-                    Set Site / Facility
+                    Set site / facility
                   </button>
                 ) : null}
                 {canSetProvinceOnActivityRecords ? (
@@ -2706,7 +2759,7 @@ if (import.meta.env.DEV) {
                     aria-pressed={activeBulkAction === 'province'}
                     style={bulkToolbarButtonStyle(activeBulkAction === 'province', selectedElectricityRows.length === 0)}
                   >
-                    Set Province
+                    Set province
                   </button>
                 ) : null}
                 {canEditActivityRecords ? (
@@ -2747,7 +2800,7 @@ if (import.meta.env.DEV) {
               {activeBulkAction === 'site' && canSetFacilityOnActivityRecords ? (
                 <div style={bulkActionPanelStyle}>
                     <div style={bulkFacilityLabelGroupStyle}>
-                      <span style={bulkFacilityLabelStyle}>Site / Facility</span>
+                      <span style={bulkFacilityLabelStyle}>Site / facility</span>
                       <span style={bulkFacilityHelperTextStyle}>
                         {setFacilityDisabledReason && selectedIds.length > 0
                           ? setFacilityDisabledReason
@@ -2761,7 +2814,7 @@ if (import.meta.env.DEV) {
                         value={bulkFacility}
                         onChange={(event) => setBulkFacility(event.target.value)}
                         placeholder="Enter or select site / facility"
-                        aria-label="Site / Facility to apply to selected records"
+                        aria-label="Site / facility to apply to selected records"
                         style={bulkFacilityInputStyle}
                       />
                     </label>
@@ -2853,7 +2906,7 @@ if (import.meta.env.DEV) {
           <div style={documentFilterBannerStyle}>
             <div>
               <div style={{ fontSize: 12, color: '#047857', fontWeight: 700 }}>
-                {recordFilterId ? 'Showing 1 record requiring attention.' : 'Showing records from:'}
+                {recordFilterId ? 'Showing selected record.' : 'Showing records from:'}
               </div>
               {!recordFilterId ? (
                 <div style={{ marginTop: 3, color: '#0f172a', fontWeight: 700 }}>
@@ -2866,7 +2919,7 @@ if (import.meta.env.DEV) {
               onClick={clearActivityRecordFilters}
               style={clearFilterButtonStyle}
             >
-              Clear Filter
+              Clear filter
             </button>
           </div>
         ) : null}
@@ -2925,9 +2978,9 @@ if (import.meta.env.DEV) {
                   {visibleColumns.unit ? <th style={unitThStyle}>Unit</th> : null}
                   {visibleColumns.country ? <th style={countryThStyle}>Country</th> : null}
                   {visibleColumns.province ? <th style={provinceThStyle}>Province</th> : null}
-                  {visibleColumns.facility ? <th style={facilityThStyle}>Site / Facility</th> : null}
+                  {visibleColumns.facility ? <th style={facilityThStyle}>Site / facility</th> : null}
                   {visibleColumns.source ? <th style={sourceThStyle}>Source</th> : null}
-                  {visibleColumns.sourceReference ? <th style={sourceReferenceThStyle}>Source Reference</th> : null}
+                  {visibleColumns.sourceReference ? <th style={sourceReferenceThStyle}>Source reference</th> : null}
                   <th style={actionsThStyle}></th>
                 </tr>
               </thead>
@@ -3037,9 +3090,9 @@ function ActivityRecordsLoadingState({
               {visibleColumns.unit ? <th style={unitThStyle}>Unit</th> : null}
               {visibleColumns.country ? <th style={countryThStyle}>Country</th> : null}
               {visibleColumns.province ? <th style={provinceThStyle}>Province</th> : null}
-              {visibleColumns.facility ? <th style={facilityThStyle}>Site / Facility</th> : null}
+              {visibleColumns.facility ? <th style={facilityThStyle}>Site / facility</th> : null}
               {visibleColumns.source ? <th style={sourceThStyle}>Source</th> : null}
-              {visibleColumns.sourceReference ? <th style={sourceReferenceThStyle}>Source Reference</th> : null}
+              {visibleColumns.sourceReference ? <th style={sourceReferenceThStyle}>Source reference</th> : null}
               <th style={actionsThStyle} />
             </tr>
           </thead>
@@ -3615,16 +3668,6 @@ const clearFilterButtonStyle: React.CSSProperties = {
   border: `1px solid ${activityRecordsPalette.border}`,
   background: activityRecordsPalette.white,
   color: activityRecordsPalette.primaryGreen,
-  fontWeight: 700,
-  cursor: 'pointer',
-};
-
-const primaryActionBtn = {
-  padding: '8px 14px',
-  borderRadius: 8,
-  border: `1px solid ${activityRecordsPalette.primaryGreen}`,
-  background: activityRecordsPalette.primaryGreen,
-  color: activityRecordsPalette.white,
   fontWeight: 700,
   cursor: 'pointer',
 };

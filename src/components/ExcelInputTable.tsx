@@ -1,5 +1,6 @@
+import { formatSavedFactorUnit } from '../utils/savedFactorUnit';
 
-import { createActivityData, updateActivityData } from '../services/activityData';
+import { createActivityData, updateActivityData, type ActivityDataItem } from '../services/activityData';
 import {
   saveSpreadsheetReviewRows,
   type SpreadsheetReviewIssue,
@@ -7,7 +8,7 @@ import {
   type SpreadsheetReviewRowStatus,
 } from '../services/spreadsheetReviewRows';
 import type { ReactNode } from 'react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { getAllConversionFactors } from '../services/conversionFactors';
 import {
   activityTypes,
@@ -16,7 +17,6 @@ import {
 } from '../constants/activityTypes';
 import * as XLSX from 'xlsx';
 import {
-  buildFactorUnitMismatchMessage,
   findBestConversionFactorMatch,
   getCompatibleFactorUnitLabels,
   getFactorResultUnit,
@@ -68,6 +68,13 @@ import { formatReportFactorUnit } from '../utils/reportCredibility';
 import { getActivitySourceType } from '../utils/activitySourceType';
 import { formatCount, formatEmissionsUnit } from '../utils/numberFormatting';
 import { getActivityTypeLabel } from '../utils/activityType';
+import { ManualEntryConfirmation } from './manual-entry/ManualEntryConfirmation';
+import { deriveHotelActivityBasis, readHotelBasisColumns, type HotelActivityBasis } from '../utils/hotelActivityBasis';
+import { normalizeAirTravelActivityMetadata, type AirTravelActivityMetadataV1 } from '../utils/airTravelActivity';
+import {
+  getCustomerStatusMessage,
+  getExcludedFromTotalsMessage,
+} from '../utils/customerStatusPresentation';
 
 type Row = {
   id: string;
@@ -91,6 +98,12 @@ type Row = {
   rawQuantity?: string;
   rawActivityType?: string;
   rawSourceRow?: Record<string, unknown>;
+  hotelActivityBasis?: HotelActivityBasis;
+  originAirport?: string;
+  destinationAirport?: string;
+  passengerCount?: string;
+  tripType?: string;
+  activityMetadata?: AirTravelActivityMetadataV1;
   notes?: string;
   factorId?: string;
   factorName?: string;
@@ -116,6 +129,7 @@ type Row = {
   errors?: string[];
   status?: 'draft' | 'saved' | 'error' | 'saving';
   savedActivityId?: string;
+  savedRecord?: ActivityDataItem;
 };
 
 const SITE_FACILITY_ALIASES = [
@@ -137,7 +151,7 @@ const SITE_FACILITY_ALIASES = [
   'Factory',
 ];
 
-export function normalizeSpreadsheetDate(value: unknown) {
+export function normalizeSpreadsheetDate(value: unknown, date1904 = false) {
   if (value === undefined || value === null || value === '') return '';
 
   if (value instanceof Date) {
@@ -149,7 +163,9 @@ export function normalizeSpreadsheetDate(value: unknown) {
   }
 
   if (typeof value === 'number' && Number.isFinite(value)) {
-    const parsed = XLSX.SSF.parse_date_code(value);
+    // Decode raw serials once using the workbook epoch. Text and Date values
+    // already describe a calendar date and must not receive an epoch adjustment.
+    const parsed = XLSX.SSF.parse_date_code(value, { date1904 });
     if (!parsed) return '';
 
     const year = Number(parsed.y);
@@ -342,6 +358,17 @@ export function ExcelInputTable({
   const toast = useToast();
   const { showError } = useAppDialog();
   const [rows, setRows] = useState<Row[]>([]);
+  const [expandedRowIds, setExpandedRowIds] = useState<Set<string>>(() => new Set());
+  const reviewId = useId();
+
+  function toggleSpreadsheetRow(rowId: string) {
+    setExpandedRowIds((current) => {
+      const next = new Set(current);
+      if (next.has(rowId)) next.delete(rowId);
+      else next.add(rowId);
+      return next;
+    });
+  }
   const [isDragging, setIsDragging] = useState(false);
   const dragDepthRef = useRef(0);
   const importSessionRef = useRef(0);
@@ -354,6 +381,9 @@ export function ExcelInputTable({
   const facilitiesRef = useRef<FacilityItem[]>([]);
   const conversionFactorsRef = useRef<any[]>([]);
   const [isSavingAll, setIsSavingAll] = useState(false);
+  const savingRowsRef = useRef(new Set<string>());
+  const savedRowsRef = useRef(new Set<string>());
+  const savingAllRef = useRef(false);
   const isSpreadsheetMode = mode === 'spreadsheet';
 
   useEffect(() => {
@@ -539,7 +569,7 @@ function isTrackedMetricActivity(activityType: string) {
 }
 
 function getRowCalculationReview(
-  row: Pick<Row, 'activityType' | 'unit' | 'jurisdictionCountry' | 'jurisdictionRegion' | 'recordDate'>,
+  row: Pick<Row, 'activityType' | 'unit' | 'jurisdictionCountry' | 'jurisdictionRegion' | 'recordDate' | 'activityMetadata'>,
 ) {
   if (!row.activityType || !row.unit) {
     return {
@@ -553,11 +583,26 @@ function getRowCalculationReview(
   const availableFactorUnits = getAvailableFactorUnitsForActivityType(row.activityType);
   const supportedUnits = activitySupportedUnits.length ? activitySupportedUnits : availableFactorUnits;
 
+  if (normalizeActivityType(row.activityType) === 'AIR_TRAVEL' && !row.activityMetadata) {
+    return {
+      calculationStatus: 'invalidUnit' as const,
+      calculationMessage: getCustomerStatusMessage('UNIT_MISMATCH', { activityType: 'AIR_TRAVEL' }),
+      supportedUnits: ['passenger-km'],
+    };
+  }
+
   if (row.activityType === 'ELECTRICITY' && !normalizeJurisdictionRegion(row.jurisdictionRegion)) {
     return {
       calculationStatus: 'missingJurisdiction' as const,
-      calculationMessage:
-        'Electricity emissions require a province-specific factor. Please select the province where the electricity was used.',
+      calculationMessage: getCustomerStatusMessage('MISSING_PROVINCE', { activityType: 'ELECTRICITY' }),
+      supportedUnits,
+    };
+  }
+
+  if (normalizeActivityType(row.activityType) === 'NATURAL_GAS' && !normalizeJurisdictionRegion(row.jurisdictionRegion)) {
+    return {
+      calculationStatus: 'missingJurisdiction' as const,
+      calculationMessage: 'Select a province to find an approved Natural Gas factor.',
       supportedUnits,
     };
   }
@@ -572,12 +617,11 @@ function getRowCalculationReview(
   }
 
   const normalizedUnit = normalizeUnitForDisplay(row.unit);
-  const activityTypeLabel = getActivityTypeLabel(row.activityType);
   const recordYear = resolveActivityYear({ recordDate: row.recordDate }).year;
   if (normalizedUnit.status !== 'valid') {
     return {
       calculationStatus: 'invalidUnit' as const,
-      calculationMessage: `Unit '${row.unit}' could not be matched to a supported ${activityTypeLabel} unit.${supportedUnits.length ? ` Supported unit: ${supportedUnits.join(', ')}.` : ''}`,
+      calculationMessage: getCustomerStatusMessage('INVALID_UNIT', { activityType: row.activityType }),
       supportedUnits,
     };
   }
@@ -589,7 +633,7 @@ function getRowCalculationReview(
   if (supportedUnits.length > 0 && !normalizedSupportedUnits.includes(normalizedUnit.value)) {
     return {
       calculationStatus: 'invalidUnit' as const,
-      calculationMessage: `Unit '${row.unit}' could not be matched to a supported ${activityTypeLabel} unit.${supportedUnits.length ? ` Supported unit: ${supportedUnits.join(', ')}.` : ''}`,
+      calculationMessage: getCustomerStatusMessage('UNIT_MISMATCH', { activityType: row.activityType }),
       supportedUnits,
     };
   }
@@ -608,24 +652,33 @@ function getRowCalculationReview(
   if (compatibleUnits.length > 0) {
     return {
       calculationStatus: 'invalidUnit' as const,
-      calculationMessage: buildFactorUnitMismatchMessage({
-        activityType: row.activityType,
-        inputUnit: normalizedUnit.value,
-        availableUnits: compatibleUnits,
-      }),
+      calculationMessage: getCustomerStatusMessage('UNIT_MISMATCH', { activityType: row.activityType }),
       supportedUnits,
     };
   }
 
   return {
     calculationStatus: 'missingFactor' as const,
-    calculationMessage: `No emission factor found for ${activityTypeLabel} / ${normalizedUnit.value}. This record was saved but excluded from emissions totals.`,
+    calculationMessage: getCustomerStatusMessage('MISSING_FACTOR', { activityType: row.activityType }),
     supportedUnits,
   };
 }
 
+function getAirTravelActivityMetadata(row: Pick<Row, 'activityType' | 'originAirport' | 'destinationAirport' | 'passengerCount' | 'tripType'>) {
+  if (normalizeActivityType(row.activityType) !== 'AIR_TRAVEL') return null;
+  return normalizeAirTravelActivityMetadata({
+    schemaVersion: 1,
+    type: 'AIR_TRAVEL',
+    originAirport: row.originAirport,
+    destinationAirport: row.destinationAirport,
+    passengerCount: row.passengerCount,
+    tripType: row.tripType,
+  });
+}
+
 function applyFactorToRow(row: Row): Row {
-  if (isRowCompletelyEmpty(row) || !row.activityType || !row.unit) {
+  const airTravelActivityMetadata = getAirTravelActivityMetadata(row);
+  if (isRowCompletelyEmpty(row) || !row.activityType || (!row.unit && !airTravelActivityMetadata)) {
     return {
       ...row,
       factorId: undefined,
@@ -657,11 +710,36 @@ function applyFactorToRow(row: Row): Row {
   const facilityCountry = normalizeCountry(matchedFacility?.country);
   const normalizedRow = {
     ...row,
+    activityMetadata: airTravelActivityMetadata ?? undefined,
     facilityId: matchedFacility?.id ?? row.facilityId,
     jurisdictionCountry: normalizeCountry(row.jurisdictionCountry || facilityCountry),
     jurisdictionRegion: normalizeProvince(row.jurisdictionRegion) || facilityProvince,
   };
+
+  if (normalizedRow.activityMetadata) {
+    return {
+      ...normalizedRow,
+      factorId: undefined,
+      factorName: undefined,
+      factorValue: undefined,
+      factorStatus: undefined,
+      calculationStatus: 'needsReview',
+      calculationMessage: 'Route metadata is complete. Passenger-km, factor selection, and emissions will be derived by the server when confirmed.',
+      supportedUnits: ['passenger-km'],
+    };
+  }
   const review = getRowCalculationReview(normalizedRow);
+
+  if (normalizeActivityType(normalizedRow.activityType) === 'AIR_TRAVEL' && !normalizedRow.activityMetadata) {
+    return {
+      ...normalizedRow,
+      factorId: undefined,
+      factorName: undefined,
+      factorValue: undefined,
+      factorStatus: 'missing',
+      ...review,
+    };
+  }
 
   if (review.calculationStatus === 'trackedMetric') {
     return {
@@ -773,8 +851,14 @@ function importExcelFile(file: File, importSessionId = importSessionRef.current)
         'Activity Date',
         'Reporting Date',
       ]);
-      const recordDate = normalizeSpreadsheetDate(rawRecordDate);
+      const recordDate = normalizeSpreadsheetDate(rawRecordDate, !!workbook.Workbook?.WBProps?.date1904);
       const rawQuantity = readAliasedField(row, ['quantity', 'Quantity', 'Consumption', 'qty', 'amount', 'usage']);
+      const originAirport = readAliasedField(row, ['Origin Airport', 'originAirport', 'Origin', 'origin', 'From', 'from']).toUpperCase();
+      const destinationAirport = readAliasedField(row, ['Destination Airport', 'destinationAirport', 'Destination', 'destination', 'To', 'to']).toUpperCase();
+      const passengerCount = readAliasedField(row, ['Passengers', 'passengers', 'Passenger Count', 'passengerCount']);
+      const tripType = readAliasedField(row, ['Trip Type', 'tripType']).toUpperCase();
+      const hotelColumns = readHotelBasisColumns(row);
+      const hotelBasis = deriveHotelActivityBasis({ activityType, ...hotelColumns });
       const sourceReference = readAliasedField(row, ['Source Reference', 'sourceReference', 'Original Document', 'reference']);
       const costCad = readAliasedField(row, [
         'Cost CAD',
@@ -797,9 +881,26 @@ function importExcelFile(file: File, importSessionId = importSessionRef.current)
         rawActivityType,
         recordDate,
         rawRecordDate,
-        quantity: rawQuantity,
+        quantity: hotelBasis.status === 'DERIVED'
+          ? String(hotelBasis.basis.roomNights)
+          : hotelBasis.status === 'INCOMPLETE' && hotelBasis.nights
+          ? String(hotelBasis.nights)
+          : hotelBasis.status === 'ABSENT'
+          ? rawQuantity
+          : '',
         rawQuantity,
-        unit: readAliasedField(row, ['unit', 'Unit', 'uom', 'measurement']) || '',
+        unit: hotelBasis.status === 'DERIVED'
+          ? 'room-night'
+          : hotelBasis.status === 'INCOMPLETE' && hotelBasis.nights
+          ? 'nights'
+          : hotelBasis.status === 'ABSENT'
+          ? readAliasedField(row, ['unit', 'Unit', 'uom', 'measurement']) || ''
+          : '',
+        hotelActivityBasis: hotelBasis.status === 'DERIVED' ? hotelBasis.basis : undefined,
+        originAirport,
+        destinationAirport,
+        passengerCount,
+        tripType,
         jurisdictionCountry: normalizeCountry(readAliasedField(row, [
           'jurisdictionCountry',
           'Jurisdiction Country',
@@ -905,6 +1006,12 @@ function parseCSVText(
     'usage',
     'volume',
   ]);
+  const roomsIndex = findColumnIndex(headers, ['rooms', 'room count', 'number of rooms']);
+  const nightsIndex = findColumnIndex(headers, ['nights', 'night count', 'number of nights']);
+  const originAirportIndex = findColumnIndex(headers, ['origin airport', 'originAirport', 'origin', 'from']);
+  const destinationAirportIndex = findColumnIndex(headers, ['destination airport', 'destinationAirport', 'destination', 'to']);
+  const passengerCountIndex = findColumnIndex(headers, ['passengers', 'passenger count', 'passengerCount']);
+  const tripTypeIndex = findColumnIndex(headers, ['trip type', 'tripType']);
 
   const unitIndex = findColumnIndex(headers, ['unit', 'uom', 'measurement']);
   const countryIndex = findColumnIndex(headers, ['country', 'jurisdictionCountry', 'jurisdiction country']);
@@ -944,10 +1051,11 @@ function parseCSVText(
   const costCurrencyIndex = findColumnIndex(headers, ['currency', 'costCurrency', 'cost currency']);
   const notesIndex = findColumnIndex(headers, ['notes', 'note']);
 
-  if (activityTypeIndex === -1 || quantityIndex === -1) {
+  const hasAirTravelColumns = originAirportIndex >= 0 && destinationAirportIndex >= 0 && passengerCountIndex >= 0 && tripTypeIndex >= 0;
+  if (activityTypeIndex === -1 || (quantityIndex === -1 && nightsIndex === -1 && !hasAirTravelColumns)) {
     showError({
       title: 'Unable to import CSV',
-      message: 'CSV must include at least activity type and quantity columns.',
+      message: 'CSV must include activity type and either quantity or nights columns.',
     });
     return;
   }
@@ -956,6 +1064,12 @@ function parseCSVText(
   const importedRows = lines.slice(1).map((line) => {
     const cols = line.split(',').map((v) => v.trim());
     const activityType = normalizeActivityType(cols[activityTypeIndex] || '');
+    const rawSourceRow = Object.fromEntries(headers.map((header, index) => [header, cols[index] ?? '']));
+    const hotelBasis = deriveHotelActivityBasis({
+      activityType,
+      rooms: roomsIndex >= 0 ? cols[roomsIndex] : undefined,
+      nights: nightsIndex >= 0 ? cols[nightsIndex] : undefined,
+    });
 
     const rawRecordDate = recordDateIndex >= 0 ? cols[recordDateIndex] : '';
 
@@ -966,11 +1080,26 @@ function parseCSVText(
       activityType,
       recordDate: recordDateIndex >= 0 ? normalizeSpreadsheetDate(rawRecordDate) : getTodayDateOnly(),
       rawRecordDate,
-      quantity: cols[quantityIndex] || '',
+      quantity: hotelBasis.status === 'DERIVED'
+        ? String(hotelBasis.basis.roomNights)
+        : hotelBasis.status === 'INCOMPLETE' && hotelBasis.nights
+        ? String(hotelBasis.nights)
+        : hotelBasis.status === 'ABSENT' && quantityIndex >= 0
+        ? cols[quantityIndex] || ''
+        : '',
       unit:
-        unitIndex >= 0
+        hotelBasis.status === 'DERIVED'
+          ? 'room-night'
+          : hotelBasis.status === 'INCOMPLETE' && hotelBasis.nights
+          ? 'nights'
+          : unitIndex >= 0
           ? cols[unitIndex]
           : getDefaultUnit(activityType),
+      hotelActivityBasis: hotelBasis.status === 'DERIVED' ? hotelBasis.basis : undefined,
+      originAirport: originAirportIndex >= 0 ? String(cols[originAirportIndex] ?? '').trim().toUpperCase() : '',
+      destinationAirport: destinationAirportIndex >= 0 ? String(cols[destinationAirportIndex] ?? '').trim().toUpperCase() : '',
+      passengerCount: passengerCountIndex >= 0 ? cols[passengerCountIndex] : '',
+      tripType: tripTypeIndex >= 0 ? String(cols[tripTypeIndex] ?? '').trim().toUpperCase() : '',
       jurisdictionCountry: normalizeCountry(countryIndex >= 0 ? cols[countryIndex] : 'Canada'),
       jurisdictionRegion: normalizeProvince(provinceIndex >= 0 ? cols[provinceIndex] : ''),
       facilityName: facilityIndex >= 0 ? cols[facilityIndex] : '',
@@ -984,6 +1113,7 @@ function parseCSVText(
           ? 'CAD'
           : '',
       notes: notesIndex >= 0 ? cols[notesIndex] : '',
+      rawSourceRow,
     };
   });
 
@@ -996,19 +1126,31 @@ function parseCSVText(
 }
 function validateRow(row: Row) {
   const errors: string[] = [];
+  const hasValidAirTravelMetadata = Boolean(getAirTravelActivityMetadata(row));
 
   if (!row.activityType) errors.push('Missing activity type');
   if (!row.recordDate) errors.push('Missing date');
   if (row.recordDate && !isValidDateOnly(row.recordDate)) {
     errors.push('Invalid date');
   }
-  if (!row.quantity) errors.push('Missing quantity');
-  if (!Number.isFinite(Number(row.quantity)) || Number(row.quantity) <= 0) {
+  if (!hasValidAirTravelMetadata && !row.quantity) errors.push('Missing quantity');
+  if (!hasValidAirTravelMetadata && (!Number.isFinite(Number(row.quantity)) || Number(row.quantity) <= 0)) {
     errors.push('Quantity must be greater than 0');
   }
-  if (!row.unit) errors.push('Missing unit');
+  if (!hasValidAirTravelMetadata && !row.unit) errors.push('Missing unit');
 
   return errors;
+}
+
+function getCollapsedReviewIssues(row: Row): string[] {
+  if (isNonActivitySpreadsheetRow(row)) return [];
+  const issues = row.status === 'saved' ? [] : getSpreadsheetReviewIssues(row).map(({ message }) => message);
+  return [...new Set([...(row.errors ?? []), ...issues])];
+}
+
+function getPrimaryValidationMessage(errors: string[]) {
+  const priorities = [/quantity|greater than 0/i, /activity type/i, /date/i, /unit/i];
+  return priorities.map((pattern) => errors.find((error) => pattern.test(error))).find(Boolean) ?? errors[0];
 }
 
 function getSpreadsheetReviewIssues(row: Row): SpreadsheetReviewIssue[] {
@@ -1022,23 +1164,23 @@ function getSpreadsheetReviewIssues(row: Row): SpreadsheetReviewIssue[] {
     issues.push({
       code: 'MISSING_PROVINCE',
       field: 'jurisdictionRegion',
-      message: 'Missing Province',
+      message: getCustomerStatusMessage('MISSING_PROVINCE', { activityType: row.activityType }),
     });
   }
 
-  if (row.calculationStatus === 'invalidUnit') {
+  if (row.calculationStatus === 'invalidUnit' && !row.activityMetadata) {
     issues.push({
       code: 'UNIT_MISMATCH',
       field: 'unit',
-      message: row.calculationMessage || 'Unit Mismatch',
+      message: row.calculationMessage || getCustomerStatusMessage('UNIT_MISMATCH', { activityType: row.activityType }),
     });
   }
 
-  if (row.calculationStatus === 'missingFactor') {
+  if (row.calculationStatus === 'missingFactor' && !row.activityMetadata) {
     issues.push({
       code: 'MISSING_FACTOR',
       field: 'factor',
-      message: row.calculationMessage || 'Missing Factor',
+      message: row.calculationMessage || getCustomerStatusMessage('MISSING_FACTOR', { activityType: row.activityType }),
     });
   }
 
@@ -1083,6 +1225,7 @@ function getSpreadsheetReviewStatus(row: Row): SpreadsheetReviewRowStatus {
   const issues = getSpreadsheetReviewIssues(row);
   if (issues.length > 0) return 'NEEDS_REVIEW';
   if (row.calculationStatus === 'trackedMetric') return 'TRACKED_ONLY';
+  if (row.activityMetadata) return 'READY';
   return row.calculationStatus !== 'calculated'
     ? 'NEEDS_REVIEW'
     : 'READY';
@@ -1140,6 +1283,7 @@ function buildActivityPayload(row: Row) {
     recordDate: formatDateOnly(row.recordDate),
     quantity: Number(row.quantity),
     unit: row.unit,
+    activityMetadata: row.activityMetadata,
     jurisdictionCountry: normalizeOptional(row.jurisdictionCountry) ?? 'Canada',
     jurisdictionRegion: normalizeOptional(row.jurisdictionRegion),
     facility: normalizeOptional(row.facilityName) ?? normalizeOptional(row.facilityId),
@@ -1158,9 +1302,12 @@ function buildActivityPayload(row: Row) {
       row.sourceSheetName ? `Source sheet: ${row.sourceSheetName}` : '',
       row.sourceRow ? `Source row: ${row.sourceRow}` : '',
       isMissingElectricityProvince
-        ? 'Requires Review. Status: MISSING_PROVINCE. excludedFromTotals=true. Province is required before this electricity record can be calculated.'
+        ? `${getCustomerStatusMessage('MISSING_PROVINCE', { activityType: 'ELECTRICITY' })} ${getExcludedFromTotalsMessage()}`
         : '',
-      `Created from ${entrySourceType}. Calculation status: ${getCalculationStatusLabel(row)}. ${row.calculationMessage ?? ''} Matched factor: ${row.factorName ?? 'N/A'} (${row.factorValue ?? 'N/A'})`,
+      isMissingElectricityProvince ? '' : `Created from ${entrySourceType}. ${getCustomerStatusMessage(row.calculationStatus, {
+        activityType: row.activityType,
+        quantity: row.quantity,
+      })}${row.factorName ? ` Matched factor: ${row.factorName} (${row.factorValue ?? 'N/A'}).` : ''}`,
     ].filter(Boolean).join(' '),
     matchingStatus: canonicalCalculation.matchingStatus,
     reportTreatment: canonicalCalculation.reportTreatment,
@@ -1207,6 +1354,7 @@ function buildSpreadsheetReviewRowPayload(row: Row): SpreadsheetReviewRowInput {
     quantity: Number.isFinite(quantity) && quantity > 0 ? quantity : null,
     rawQuantity: row.rawQuantity ?? row.quantity,
     unit: row.unit,
+    activityMetadata: row.activityMetadata,
     jurisdictionCountry: normalizeOptional(row.jurisdictionCountry),
     jurisdictionRegion: normalizeOptional(row.jurisdictionRegion),
     facilityName: normalizeOptional(row.facilityName),
@@ -1318,9 +1466,7 @@ function getCanonicalCalculationFields(row: Row, estimatedEmission: number | nul
       matchedFactorValue: Number.isFinite(Number(row.factorValue))
         ? Number(row.factorValue)
         : undefined,
-      matchedFactorUnit: row.factorResultUnit
-        ? `${row.factorResultUnit}/${normalizeUnitForDisplay(row.unit).value || row.unit}`
-        : undefined,
+      matchedFactorUnit: formatSavedFactorUnit(row.factorResultUnit, row.unit, row.activityType),
       matchedFactorVersion: row.factorVersion,
       matchedFactorSourceAuthority: row.factorSourceAuthority,
       matchedFactorSourceDocument: row.factorSourceDocument,
@@ -1468,11 +1614,11 @@ function getValidationCalculationMessage(status: string) {
     case 'INVALID_QUANTITY':
       return 'Quantity must be a valid number greater than 0 before this row can be calculated.';
     case 'MISSING_PROVINCE':
-      return 'Province is required before this row can be calculated.';
+      return 'Select a province before this electricity record can be calculated.';
     case 'UNIT_MISMATCH':
-      return 'Unit mismatch. This record is excluded from emissions totals.';
+      return 'The activity unit is not compatible with the available factor.';
     case 'MISSING_FACTOR':
-    return 'No matching emission factor is available for this record.';
+      return 'No applicable emission factor was found.';
     default:
       return 'Required fields must be completed before calculation.';
   }
@@ -1543,7 +1689,7 @@ function getCalculationStatusLabel(row: Row) {
   if (!row.activityType) return 'Missing Activity Type';
   if (!String(row.quantity ?? '').trim()) return 'Invalid Amount';
   if (row.activityType === 'ELECTRICITY' && !normalizeJurisdictionRegion(row.jurisdictionRegion)) {
-    return 'Missing Province';
+    return 'Province needed';
   }
 
   switch (row.calculationStatus) {
@@ -1552,11 +1698,11 @@ function getCalculationStatusLabel(row: Row) {
     case 'trackedMetric':
       return 'Tracked Metric';
     case 'invalidUnit':
-      return 'Unit Mismatch';
+      return 'Unit needs correction';
     case 'missingFactor':
-      return 'Missing Factor';
+      return 'No applicable factor';
     case 'missingJurisdiction':
-      return 'Missing Province';
+      return 'Province needed';
     case 'needsReview':
       return 'Needs Review';
     default:
@@ -1729,15 +1875,9 @@ function renderFactorCell(row: Row) {
   if (row.calculationStatus === 'invalidUnit') {
     return (
       <div style={{ color: '#b45309', fontSize: 12, lineHeight: 1.45 }}>
-        <strong>Unit Mismatch</strong>
+        <strong>Unit needs correction</strong>
         <br />
-        Submitted unit does not match available factor units.
-        {row.calculationMessage ? (
-          <>
-            <br />
-            {row.calculationMessage}
-          </>
-        ) : null}
+        {row.calculationMessage || getCustomerStatusMessage('UNIT_MISMATCH', { activityType: row.activityType })}
         {row.supportedUnits?.length ? (
           <>
             <br />
@@ -1760,7 +1900,7 @@ function renderFactorCell(row: Row) {
   if (row.activityType === 'ELECTRICITY' && normalizeProvince(row.jurisdictionRegion)) {
     return (
       <div style={factorCellTextStyle}>
-        <strong>No factor found</strong>
+        <strong>No applicable factor</strong>
         <span>
           {normalizeProvince(row.jurisdictionRegion)} · {normalizeUnitForDisplay(row.unit).value || row.unit}
         </span>
@@ -1770,15 +1910,9 @@ function renderFactorCell(row: Row) {
 
   return (
     <div style={{ color: '#be123c', fontSize: 12, lineHeight: 1.45 }}>
-      <strong>No valid factor match</strong>
+      <strong>No applicable factor</strong>
       <br />
-      Reason: Missing factor
-      {row.calculationMessage ? (
-        <>
-          <br />
-          {row.calculationMessage}
-        </>
-      ) : null}
+      {row.calculationMessage || getCustomerStatusMessage('MISSING_FACTOR', { activityType: row.activityType })}
     </div>
   );
 }
@@ -1853,10 +1987,8 @@ function getRowStatusSummary(row: Row): { badge: string; detail: string } {
 
   if (row.activityType === 'ELECTRICITY' && row.calculationStatus === 'missingJurisdiction') {
     return {
-      badge: 'Missing Province',
-      detail: row.status === 'saved'
-        ? 'Province is required before this electricity record can be calculated.'
-        : 'Select province to calculate.',
+      badge: 'Province needed',
+      detail: getCustomerStatusMessage('MISSING_PROVINCE', { activityType: 'ELECTRICITY' }),
     };
   }
 
@@ -1864,20 +1996,25 @@ function getRowStatusSummary(row: Row): { badge: string; detail: string } {
     return { badge: 'Invalid Amount', detail: 'Enter a quantity greater than 0.' };
   }
 
+  if (normalizeActivityType(row.activityType) === 'NATURAL_GAS' && row.calculationStatus === 'missingJurisdiction') {
+    return {
+      badge: 'Province needed',
+      detail: 'Select a province to find an approved Natural Gas factor.',
+    };
+  }
+
   if (row.activityType === 'ELECTRICITY') {
     if (row.calculationStatus === 'missingJurisdiction') {
       return {
-        badge: 'Missing Province',
-        detail: row.status === 'saved'
-          ? 'Province is required before this electricity record can be calculated.'
-          : 'Select province to calculate.',
+        badge: 'Province needed',
+        detail: getCustomerStatusMessage('MISSING_PROVINCE', { activityType: 'ELECTRICITY' }),
       };
     }
 
     if (row.calculationStatus === 'missingFactor') {
       return {
-        badge: 'Missing Factor',
-        detail: 'No factor for selected province/year.',
+        badge: 'No applicable factor',
+        detail: getCustomerStatusMessage('MISSING_FACTOR', { activityType: 'ELECTRICITY' }),
       };
     }
 
@@ -1898,9 +2035,9 @@ function getRowStatusSummary(row: Row): { badge: string; detail: string } {
     case 'trackedMetric':
       return { badge: 'Tracked Metric', detail: 'Tracked metric, excluded from GHG totals.' };
     case 'invalidUnit':
-      return { badge: 'Unit Mismatch', detail: row.calculationMessage || 'Review unit before calculation.' };
+      return { badge: 'Unit needs correction', detail: row.calculationMessage || getCustomerStatusMessage('UNIT_MISMATCH', { activityType: row.activityType }) };
     case 'missingFactor':
-      return { badge: 'Missing Factor', detail: 'No matching factor found.' };
+      return { badge: 'No applicable factor', detail: getCustomerStatusMessage('MISSING_FACTOR', { activityType: row.activityType }) };
     case 'needsReview':
       return { badge: 'Requires Review', detail: 'Review before calculation.' };
     default:
@@ -1918,35 +2055,35 @@ function getReportTreatment(row: Row) {
 
   if (row.calculationStatus === 'calculated') {
     return {
-      label: 'Included in GHG Total',
-      detail: 'Included in GHG total.',
+      label: 'Included in totals',
+      detail: 'Included in totals.',
     };
   }
 
   if (row.calculationStatus === 'missingJurisdiction') {
     return {
-      label: 'Excluded',
-      detail: 'Province required before calculation.',
+      label: 'Not included in totals',
+      detail: getExcludedFromTotalsMessage(),
     };
   }
 
   if (row.calculationStatus === 'invalidUnit') {
     return {
-      label: 'Excluded',
-      detail: 'Unit mismatch must be reviewed.',
+      label: 'Not included in totals',
+      detail: getExcludedFromTotalsMessage(),
     };
   }
 
   if (row.calculationStatus === 'missingFactor') {
     return {
-      label: 'Excluded',
-      detail: 'No matching factor found.',
+      label: 'Not included in totals',
+      detail: getExcludedFromTotalsMessage(),
     };
   }
 
   return {
-    label: 'Excluded',
-    detail: 'Excluded until this record is ready.',
+    label: 'Not included in totals',
+    detail: getExcludedFromTotalsMessage(),
   };
 }
 
@@ -1989,6 +2126,64 @@ function renderTreatmentCell(row: Row) {
   );
 }
 
+function renderManualCalculationPreview(row: Row) {
+  const started = hasRowStarted(row);
+  const scope = inferDefaultScope(row.activityType);
+  const tracked = scope === 'TRACKED_METRIC' || row.calculationStatus === 'trackedMetric';
+  const matched = row.factorStatus === 'matched';
+  const issues = started ? validateRow(row) : [];
+  const hasQuantityIssue = issues.some((issue) => issue === 'Missing quantity' || issue === 'Quantity must be greater than 0');
+  const summary = getRowStatusSummary(row);
+  const emissions = matched && row.calculationStatus === 'calculated' && issues.length === 0
+    ? getRowEstimatedEmission(row) : null;
+  const needsValidation = matched && getRowCredibilityBadges(row)
+    .some((badge) => /review|pilot|demo|medium|low|missing|unverified|draft|engineering|proxy/i.test(badge));
+  const saved = row.status === 'saved';
+
+  return (
+    <section aria-label="Calculation preview" style={{ padding: '12px 14px', border: '1px solid #e2e8f0', borderRadius: 8, background: '#f8fafc', display: 'grid', gap: 6, fontSize: 13, color: '#334155' }}>
+      <strong>Calculation preview</strong>
+      {!row.activityType ? <span>Select an activity type to preview calculations.</span> : (
+        <>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 8px', alignItems: 'baseline' }}>
+            <strong>{formatScopeClassification(scope)}</strong>
+            {emissions !== null ? <><span aria-hidden="true">·</span><span>Estimated emissions: {emissions.toLocaleString(undefined, { minimumFractionDigits: Number.isInteger(emissions) ? 0 : 2, maximumFractionDigits: 4 })} {formatEmissionsUnit(getEmissionResultUnit(row))}</span></> : null}
+          </div>
+          {matched ? <span>Factor: <span>{row.factorName ?? 'Matched factor'}</span>{row.factorSourceYear ? ` · ${row.factorSourceYear}` : ''}</span> : null}
+          {issues.length > 0 ? <span>{getPrimaryValidationMessage(issues)}</span> : null}
+          {!tracked && emissions === null && summary.badge !== 'Calculated' && summary.badge !== 'Invalid Amount' ? (
+            <span><strong>{summary.badge}</strong><span> · </span><span>{summary.detail}</span></span>
+          ) : null}
+          {matched && !String(row.quantity ?? '').trim() ? <span>Estimated emissions: Waiting for quantity</span> : null}
+          {needsValidation ? <span style={{ color: '#92400e' }}>Factor needs validation</span> : null}
+          <span>{tracked || emissions === null ? 'Not included in totals' : 'Included in totals'}</span>
+          {saved ? <span>{getSavedReviewLabel(row)}</span> : emissions !== null ? <span>Ready to save</span> : null}
+          <details key={`${row.id}-${row.activityType}`}>
+            <summary style={{ cursor: 'pointer', color: '#047857' }}>View calculation details</summary>
+            <div style={{ display: 'grid', gap: 6, marginTop: 8, overflowWrap: 'anywhere' }}>
+              {matched ? (
+                <>
+                  <span>Factor value: {row.factorValue} {formatReportFactorUnit(row.factorResultUnit || 'kgCO2e', row.unit)}</span>
+                  <span>Jurisdiction: {[row.jurisdictionRegion, row.jurisdictionCountry].filter(Boolean).join(', ')}</span>
+                  {row.factorSourceAuthority ? <span>Source: {row.factorSourceAuthority}</span> : null}
+                  {row.factorSourceDocument ? <span>Source document: {row.factorSourceDocument}</span> : null}
+                  {row.factorSourceUrl ? <a href={row.factorSourceUrl} target="_blank" rel="noreferrer">Factor source</a> : null}
+                  {row.factorVersion ? <span>Version: {row.factorVersion}</span> : null}
+                  {getRowCredibilityBadges(row).map((badge) => <span key={badge}>{badge}</span>)}
+                  {row.factorSelectionExplanation ? <span>{row.factorSelectionExplanation}</span> : null}
+                  {row.factorAssumptions ? <span>{row.factorAssumptions}</span> : null}
+                  {row.factorYearFallback && row.factorSourceYear ? <span>Using latest available factor year: {row.factorSourceYear}</span> : null}
+                </>
+              ) : <span>{hasQuantityIssue ? summary.detail : row.calculationMessage || summary.detail}</span>}
+              <span>{getReportTreatment(row).detail}</span>
+            </div>
+          </details>
+        </>
+      )}
+    </section>
+  );
+}
+
 function renderPreviewPanel(title: string, helpText: string, children: ReactNode) {
   return (
     <div style={draftReviewPanelStyle}>
@@ -2003,6 +2198,17 @@ function renderPreviewPanel(title: string, helpText: string, children: ReactNode
 
 function getDefaultUnit(activityType: string) {
   return getDefaultUnitForActivityType(activityType);
+}
+
+function getManualEntryGuidance(activityType?: string) {
+  switch (normalizeActivityType(activityType)) {
+    case 'ELECTRICITY':
+      return 'Electricity records require province and activity year to select the correct location-based factor.';
+    case 'NATURAL_GAS':
+      return 'Natural gas records require province, activity year, quantity and a supported unit.';
+    default:
+      return 'Enter the activity date, quantity, supported unit and location details.';
+  }
 }
 
 function getUnitForActivityTypeChange(currentUnit: string | undefined, nextActivityType: string) {
@@ -2023,6 +2229,7 @@ function getUnitForActivityTypeChange(currentUnit: string | undefined, nextActiv
 }
 
 function updateRow(id: string, key: keyof Row, value: string) {
+  savedRowsRef.current.delete(id);
   setRows((prev) =>
     prev.map((row) => {
       if (row.id !== id) return row;
@@ -2031,6 +2238,8 @@ function updateRow(id: string, key: keyof Row, value: string) {
           ? normalizeProvince(value)
           : key === 'jurisdictionCountry'
           ? normalizeCountry(value)
+          : key === 'originAirport' || key === 'destinationAirport' || key === 'tripType'
+          ? value.trim().toUpperCase()
           : value;
 
       const updated = {
@@ -2088,7 +2297,7 @@ function clearSavedRowsFromForm() {
 }
 
 function handleQuickEntryKeyDown(event: React.KeyboardEvent<HTMLTableElement>) {
-  if (event.key === 'Enter') {
+  if (event.key === 'Enter' && !(event.target instanceof HTMLButtonElement)) {
     event.preventDefault();
   }
 }
@@ -2236,6 +2445,8 @@ function handleImportSpreadsheet(event: React.ChangeEvent<HTMLInputElement>) {
   event.target.value = '';
 }
 async function saveRow(row: Row) {
+  if (savingAllRef.current || savingRowsRef.current.has(row.id) ||
+      savedRowsRef.current.has(row.id)) return;
   if (!canImportRows) {
     updateRowStatus(row.id, {
       errors: ['You do not have permission to perform this action.'],
@@ -2262,6 +2473,7 @@ async function saveRow(row: Row) {
     return;
   }
 
+  savingRowsRef.current.add(row.id);
   updateRowStatus(row.id, {
     errors: undefined,
     status: 'saving',
@@ -2271,21 +2483,33 @@ async function saveRow(row: Row) {
     const saved = row.savedActivityId
       ? await updateActivityData(row.savedActivityId, buildActivityPayload(row))
       : await createActivityData(buildActivityPayload(row));
+    savedRowsRef.current.add(row.id);
     updateRowStatus(row.id, {
       errors: undefined,
       status: 'saved',
-      savedActivityId: (saved as { id?: string })?.id,
+      savedActivityId: saved?.id,
+      savedRecord: saved,
     });
-    void onSuccess({ source: 'manual' });
+    notifyManualSave();
   } catch (err) {
     updateRowStatus(row.id, {
       errors: [getUserFriendlyErrorMessage(err, 'draftRecordReview')],
       status: 'error',
     });
+  } finally {
+    savingRowsRef.current.delete(row.id);
   }
 }
 
+function notifyManualSave() {
+  // A refresh failure must never turn a persisted record into a retryable create.
+  void Promise.resolve().then(() => onSuccess({ source: 'manual' })).catch(() => {
+    showError({ title: 'Entry saved', message: 'Your entry was saved. Open Data Records to view it; the page summary could not be refreshed.' });
+  });
+}
+
 async function saveAll() {
+  if (savingAllRef.current || savingRowsRef.current.size > 0) return;
   if (!canImportRows) {
     showError({
       title: 'Permission required',
@@ -2302,6 +2526,7 @@ async function saveAll() {
     (row) =>
       !isRowCompletelyEmpty(row) &&
       row.status !== 'saved' &&
+      !savedRowsRef.current.has(row.id) &&
       (!isSpreadsheetMode || !isNonActivitySpreadsheetRow(row)),
   );
 
@@ -2336,6 +2561,7 @@ async function saveAll() {
     return;
   }
 
+  savingAllRef.current = true;
   setIsSavingAll(true);
   setRows((prev) =>
     prev.map((row) => {
@@ -2360,43 +2586,31 @@ async function saveAll() {
     }),
   );
 
+  let didSaveRows = false;
   try {
-    const savedRows: Array<{ rowId: string; savedActivityId?: string }> = [];
-
     for (const row of persistableRows) {
       const saved = row.savedActivityId
         ? await updateActivityData(row.savedActivityId, buildActivityPayload(row))
         : await createActivityData(buildActivityPayload(row));
-      savedRows.push({
-        rowId: row.id,
-        savedActivityId: (saved as { id?: string })?.id,
+      didSaveRows = true;
+      // Keep each successful result immediately, even if a later row fails.
+      savedRowsRef.current.add(row.id);
+      updateRowStatus(row.id, {
+        errors: undefined,
+        status: 'saved',
+        savedActivityId: saved?.id,
+        savedRecord: saved,
       });
     }
-
-    setRows((prev) =>
-      prev.map((row) => {
-        const savedRow = savedRows.find((item) => item.rowId === row.id);
-
-        if (!savedRow) return row;
-
-        return {
-          ...row,
-          errors: undefined,
-          status: 'saved',
-          savedActivityId: savedRow.savedActivityId,
-        };
-      }),
-    );
-    await onSuccess({ source: 'manual' });
     toast.success(
       invalidRows.length > 0
-        ? `Spreadsheet rows saved for review. ${invalidRows.length} row${invalidRows.length === 1 ? '' : 's'} still need required fields before saving.`
-        : 'Spreadsheet rows saved for review.',
+        ? `Manual entries saved. ${invalidRows.length} row${invalidRows.length === 1 ? '' : 's'} still need required fields before saving.`
+        : 'Manual entries saved.',
     );
   } catch (err) {
     setRows((prev) =>
       prev.map((row) =>
-        persistableRows.some((item) => item.id === row.id)
+        persistableRows.some((item) => item.id === row.id) && row.status !== 'saved'
           ? {
               ...row,
               status: 'error',
@@ -2411,6 +2625,8 @@ async function saveAll() {
       technicalDetails: err instanceof Error ? err.message : 'Failed to save',
     });
   } finally {
+    if (didSaveRows) notifyManualSave();
+    savingAllRef.current = false;
     setIsSavingAll(false);
   }
 }
@@ -2589,11 +2805,11 @@ const importedMissingElectricityProvinceCount = importedReviewRows.filter(
       ) : null}
       {hasImportedReviewRows && importReviewSummary.total > 0 ? (
         <div style={importReviewSummaryStyle}>
-          <strong>Import Review Summary</strong>
+          <strong>Import review summary</strong>
           <span>{formatCount(importReviewSummary.total, 'record')} found</span>
           <span>{importReviewSummary.ready} ready for calculation</span>
           <span>{formatCount(importReviewSummary.tracked, 'tracked metric')}</span>
-          <span>{importReviewSummary.review} {importReviewSummary.review === 1 ? 'requires' : 'require'} review</span>
+          <span>{importReviewSummary.review} {importReviewSummary.review === 1 ? 'needs' : 'need'} attention</span>
           <span>{formatCount(importReviewSummary.missingDate, 'record')} missing date</span>
           <span>{formatCount(importReviewSummary.missingQuantity, 'record')} missing quantity</span>
           <span>{formatCount(importReviewSummary.invalidUnit, 'record')} invalid unit</span>
@@ -2685,7 +2901,7 @@ const importedMissingElectricityProvinceCount = importedReviewRows.filter(
           title={saveAllDisabledReason}
           style={primaryButtonStyle(saveAllDisabled)}
         >
-          {isSavingAll ? 'Saving...' : 'Save All'}
+          {isSavingAll ? 'Saving...' : 'Save all'}
         </button>
         {hasSavedRows ? (
           <>
@@ -2695,7 +2911,7 @@ const importedMissingElectricityProvinceCount = importedReviewRows.filter(
               disabled={!canImportRows}
               style={secondaryButtonStyle}
             >
-              Clear Saved Rows
+              Clear saved rows
             </button>
             <button
               type="button"
@@ -2704,7 +2920,7 @@ const importedMissingElectricityProvinceCount = importedReviewRows.filter(
               }}
               style={secondaryButtonStyle}
             >
-              View Calculation Review
+              View calculation results
             </button>
             <button
               type="button"
@@ -2713,7 +2929,7 @@ const importedMissingElectricityProvinceCount = importedReviewRows.filter(
               }}
               style={secondaryButtonStyle}
             >
-              View Records
+              View records
             </button>
           </>
         ) : null}
@@ -2734,7 +2950,7 @@ const importedMissingElectricityProvinceCount = importedReviewRows.filter(
           <span>
             {isSpreadsheetMode
               ? 'Paste rows copied from Excel here.'
-              : 'Enter one activity record manually. Electricity records require province before emissions can be calculated.'}
+              : getManualEntryGuidance()}
           </span>
         </div>
         <div style={quickEntryEmptyStyle}>
@@ -2748,8 +2964,24 @@ const importedMissingElectricityProvinceCount = importedReviewRows.filter(
       </>
     ) : (
       <div style={draftRecordListStyle}>
-        {rows.map((row, index) => (
-          <ManualEntryForm
+        {isSpreadsheetMode ? (
+          <div aria-label="Spreadsheet review controls" role="group" style={spreadsheetReviewControlsStyle}>
+            <button type="button" style={secondaryButtonStyle} onClick={() => setExpandedRowIds(new Set(rows.map((row) => row.id)))}>
+              Expand all
+            </button>
+            <button type="button" style={secondaryButtonStyle} onClick={() => setExpandedRowIds(new Set())}>
+              Collapse all
+            </button>
+            <button type="button" style={secondaryButtonStyle} onClick={() => {
+              const attentionIds = rows.filter((row) => getCollapsedReviewIssues(row).length).map((row) => row.id);
+              setExpandedRowIds((current) => new Set([...current, ...attentionIds]));
+            }}>
+              Expand rows needing attention
+            </button>
+          </div>
+        ) : null}
+        {rows.map((row, index) => {
+          const form = <ManualEntryForm
             key={row.id}
             values={row}
             rowNumber={index + 1}
@@ -2757,8 +2989,8 @@ const importedMissingElectricityProvinceCount = importedReviewRows.filter(
             description={
               index === 0
                 ? isSpreadsheetMode
-                  ? 'Review imported spreadsheet rows before saving. Electricity records require province before emissions can be calculated.'
-                  : 'Enter one activity record manually. Electricity records require province before emissions can be calculated.'
+                  ? `Review imported spreadsheet rows before saving. ${getManualEntryGuidance(row.activityType)}`
+                  : getManualEntryGuidance(row.activityType)
                 : undefined
             }
             activityTypes={activityTypes}
@@ -2768,6 +3000,7 @@ const importedMissingElectricityProvinceCount = importedReviewRows.filter(
               if (!canImportRows) return;
 
               if (field === 'activityType') {
+                savedRowsRef.current.delete(row.id);
                 setRows((prev) =>
                   prev.map((currentRow) =>
                     currentRow.id === row.id
@@ -2786,39 +3019,76 @@ const importedMissingElectricityProvinceCount = importedReviewRows.filter(
 
               updateRow(row.id, field as keyof Row, value);
             }}
-            review={
+            review={isSpreadsheetMode ? (
               <div style={draftReviewRowStyle}>
+                {normalizeActivityType(row.activityType) === 'AIR_TRAVEL' ? (
+                  <div style={{ display: 'grid', gap: 10, gridColumn: '1 / -1' }}>
+                    <strong>Air travel route</strong>
+                    <span style={statusMessageStyle}>Enter IATA airport codes and trip details. Distance, passenger-km, haul category, factor selection, and emissions are derived by the server.</span>
+                    <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))' }}>
+                      <label style={{ display: 'grid', gap: 4 }}>
+                        <span>Origin airport</span>
+                        <input aria-label="Origin airport" value={row.originAirport ?? ''} maxLength={3} placeholder="YYC" onChange={(event) => updateRow(row.id, 'originAirport', event.target.value)} />
+                      </label>
+                      <label style={{ display: 'grid', gap: 4 }}>
+                        <span>Destination airport</span>
+                        <input aria-label="Destination airport" value={row.destinationAirport ?? ''} maxLength={3} placeholder="YYZ" onChange={(event) => updateRow(row.id, 'destinationAirport', event.target.value)} />
+                      </label>
+                      <label style={{ display: 'grid', gap: 4 }}>
+                        <span>Passengers</span>
+                        <input aria-label="Passengers" type="number" min="1" step="1" value={row.passengerCount ?? ''} onChange={(event) => updateRow(row.id, 'passengerCount', event.target.value)} />
+                      </label>
+                      <label style={{ display: 'grid', gap: 4 }}>
+                        <span>Trip type</span>
+                        <select aria-label="Trip type" value={row.tripType ?? ''} onChange={(event) => updateRow(row.id, 'tripType', event.target.value)}>
+                          <option value="">Select trip type</option>
+                          <option value="ONE_WAY">One way</option>
+                          <option value="ROUND_TRIP">Round trip</option>
+                        </select>
+                      </label>
+                    </div>
+                  </div>
+                ) : null}
                 {renderPreviewPanel(
                   'Scope',
                   'GHG Protocol category inferred from activity type.',
                   renderScopeCell(row),
                 )}
                 {renderPreviewPanel(
-                  'Factor Status',
+                  'Factor matching',
                   'Whether this record is ready for emissions calculation.',
                   renderStatusCell(row),
                 )}
                 {renderPreviewPanel(
-                  'Matched Factor',
+                  'Matched factor',
                   'Conversion factor matched by type, unit, province, and year.',
                   renderFactorCell(row),
                 )}
                 {renderPreviewPanel(
-                  'Report Treatment',
+                  'Totals treatment',
                   'How this row will affect totals after saving.',
                   renderTreatmentCell(row),
                 )}
               </div>
-            }
+            ) : renderManualCalculationPreview(row)}
             onSave={() => saveRow(row)}
             saveDisabled={isRowSaveDisabled(row) || !canImportRows}
             saveLabel={getRowSaveLabel(row)}
             canRemove={canImportRows && canRemoveRow(row)}
-            removeLabel="Clear Draft"
+            removeLabel="Clear draft"
             removeAriaLabel={`Clear draft row ${index + 1}`}
             onRemove={() => removeRow(row.id)}
             savedActions={
-              row.status === 'saved' ? (
+              row.status === 'saved' && !isSpreadsheetMode && row.savedRecord ? (
+                <ManualEntryConfirmation
+                  record={row.savedRecord}
+                  onAddAnother={() => {
+                    setRows((prev) => prev.map((current) => current.id === row.id
+                      ? applyFactorToRow(createEmptyRow()) : current));
+                    setEntrySourceType('MANUAL');
+                  }}
+                />
+              ) : row.status === 'saved' ? (
                 <>
                   <button
                     type="button"
@@ -2826,7 +3096,7 @@ const importedMissingElectricityProvinceCount = importedReviewRows.filter(
                     disabled={!canImportRows}
                     style={secondaryButtonStyle}
                   >
-                    {isSpreadsheetMode ? 'Add another manual row' : 'Add Another Record'}
+                    {isSpreadsheetMode ? 'Add another manual row' : 'Add another record'}
                   </button>
                   <button
                     type="button"
@@ -2835,13 +3105,45 @@ const importedMissingElectricityProvinceCount = importedReviewRows.filter(
                     }}
                     style={secondaryButtonStyle}
                   >
-                    View in Data Records
+                    View in data records
                   </button>
                 </>
               ) : null
             }
-          />
-        ))}
+          />;
+
+          if (!isSpreadsheetMode) return form;
+
+          const expanded = expandedRowIds.has(row.id);
+          const panelId = `${reviewId}-${row.id}`;
+          const summary = isNonActivitySpreadsheetRow(row) ? 'Ignored' : getRowStatusSummary(row).badge;
+          const status = row.status === 'saving' ? 'Saving…' : row.status === 'saved' ? getSavedReviewLabel(row) : summary;
+          const issues = getCollapsedReviewIssues(row);
+
+          return (
+            <article key={row.id} style={spreadsheetReviewCardStyle}>
+              <button
+                type="button"
+                aria-expanded={expanded}
+                aria-controls={panelId}
+                onClick={() => toggleSpreadsheetRow(row.id)}
+                style={spreadsheetReviewToggleStyle}
+              >
+                <span aria-hidden="true">{expanded ? '▾' : '▸'}</span>
+                <strong>Row {index + 1} · {row.activityType ? getActivityTypeLabel(row.activityType) : 'Activity type missing'}</strong>
+                <span>{row.quantity ? `${row.quantity} ${row.unit}` : 'Quantity missing'}</span>
+                <span>{row.recordDate || 'Date missing'}</span>
+                <StatusBadge status={row.calculationStatus ?? row.status} label={status} />
+              </button>
+              {issues.length ? (
+                <ul style={spreadsheetReviewIssuesStyle}>
+                  {issues.map((issue) => <li key={issue}>{issue}</li>)}
+                </ul>
+              ) : null}
+              <div id={panelId} hidden={!expanded}>{form}</div>
+            </article>
+          );
+        })}
       </div>
     )}
   </div>
@@ -2921,6 +3223,43 @@ const manualEntryFormTitleStyle: React.CSSProperties = {
   color: '#334155',
   fontSize: 13,
   lineHeight: 1.4,
+};
+
+const spreadsheetReviewControlsStyle: React.CSSProperties = {
+  display: 'flex',
+  flexWrap: 'wrap',
+  gap: 8,
+};
+
+const spreadsheetReviewCardStyle: React.CSSProperties = {
+  border: '1px solid #e2e8f0',
+  borderRadius: 12,
+  background: '#fff',
+  minWidth: 0,
+};
+
+const spreadsheetReviewToggleStyle: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  flexWrap: 'wrap',
+  gap: '8px 12px',
+  width: '100%',
+  padding: '12px 16px',
+  background: '#f8fafc',
+  color: '#0f172a',
+  border: 0,
+  borderRadius: 12,
+  textAlign: 'left',
+  cursor: 'pointer',
+  overflowWrap: 'anywhere',
+};
+
+const spreadsheetReviewIssuesStyle: React.CSSProperties = {
+  margin: '0 16px 12px',
+  paddingInlineStart: 20,
+  color: '#9f1239',
+  fontSize: 13,
+  overflowWrap: 'anywhere',
 };
 
 const draftRecordListStyle: React.CSSProperties = {

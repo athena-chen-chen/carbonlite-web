@@ -1,4 +1,21 @@
-import { FormEvent, useMemo, useState } from 'react';
+import { FormEvent, useMemo, useRef, useState } from 'react';
+import {
+  authorizeOrganizationAi,
+  configureOrganizationQuota,
+  eraseOrganization,
+  getCustomerPreflight,
+  provisionPaidPilotCustomer,
+  runOrganizationErasureDryRun,
+  suspendCustomerOrganization,
+  withdrawOrganizationAi,
+  type CustomerPreflightResponse,
+  type OrganizationErasureDryRunResponse,
+  type OrganizationErasureResponse,
+  type OrganizationErasureInventory,
+  type ProvisionPaidPilotCustomerResponse,
+  type SuspendCustomerOrganizationResponse,
+  type OrganizationQuotaInput,
+} from '../services/customerSafeguards';
 import {
   createPilotReviewer,
   deactivatePilotReviewer,
@@ -6,16 +23,36 @@ import {
   regeneratePilotReviewerInvite,
   type CreatePilotReviewerResponse,
   type DeactivatePilotReviewerResponse,
+  type InvitationPurpose,
   type RegeneratePilotReviewerInviteResponse,
 } from '../services/pilotReviewers';
 import { getUserFriendlyErrorMessage } from '../utils/userFriendlyErrors';
 
 const DEFAULT_WORKSPACE = 'CarbonLite Sample Workspace';
+const APPROVED_SYNTHETIC_PILOT_QUOTA: OrganizationQuotaInput = {
+  enabled: true,
+  periodDays: 28,
+  uploadLimit: 20,
+  dailyUploadLimit: 3,
+  maxFileSizeBytes: 10_485_760,
+  maxConcurrentExtractions: 1,
+  maxImportRows: 500,
+};
+const EMPTY_QUOTA_DRAFT: OrganizationQuotaInput = {
+  enabled: false,
+  periodDays: 0,
+  uploadLimit: 0,
+  dailyUploadLimit: 0,
+  maxFileSizeBytes: 0,
+  maxConcurrentExtractions: 0,
+  maxImportRows: 0,
+};
 
 export default function PilotReviewersPage() {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
-  const [workspaceName, setWorkspaceName] = useState(DEFAULT_WORKSPACE);
+  const [workspaceName, setWorkspaceName] = useState('');
+  const [invitationPurpose, setInvitationPurpose] = useState<InvitationPurpose | ''>('');
   const [expiresAt, setExpiresAt] = useState('');
   const [result, setResult] = useState<CreatePilotReviewerResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -31,12 +68,75 @@ export default function PilotReviewersPage() {
     useState<RegeneratePilotReviewerInviteResponse | null>(null);
   const [regenerateError, setRegenerateError] = useState<string | null>(null);
   const [regenerating, setRegenerating] = useState(false);
+  const [preflightEmail, setPreflightEmail] = useState('');
+  const [preflightOrganizationName, setPreflightOrganizationName] = useState('');
+  const [preflightResult, setPreflightResult] =
+    useState<CustomerPreflightResponse | null>(null);
+  const [preflightError, setPreflightError] = useState<string | null>(null);
+  const [runningPreflight, setRunningPreflight] = useState(false);
+  const [provisionSlugConfirmation, setProvisionSlugConfirmation] = useState('');
+  const [provisionResult, setProvisionResult] =
+    useState<ProvisionPaidPilotCustomerResponse | null>(null);
+  const [provisionError, setProvisionError] = useState<string | null>(null);
+  const [provisioning, setProvisioning] = useState(false);
+  const [slugConfirmation, setSlugConfirmation] = useState('');
+  const [suspensionResult, setSuspensionResult] =
+    useState<SuspendCustomerOrganizationResponse | null>(null);
+  const [suspensionError, setSuspensionError] = useState<string | null>(null);
+  const [suspending, setSuspending] = useState(false);
+  const [erasureSlugConfirmation, setErasureSlugConfirmation] = useState('');
+  const [erasureDryRunResult, setErasureDryRunResult] =
+    useState<OrganizationErasureDryRunResponse | null>(null);
+  const [erasureDryRunError, setErasureDryRunError] = useState<string | null>(null);
+  const [runningErasureDryRun, setRunningErasureDryRun] = useState(false);
+  const [eraseSlugConfirmation, setEraseSlugConfirmation] = useState('');
+  const [erasePhraseConfirmation, setErasePhraseConfirmation] = useState('');
+  const [erasureResult, setErasureResult] =
+    useState<OrganizationErasureResponse | null>(null);
+  const [erasureError, setErasureError] = useState<string | null>(null);
+  const [erasureVerification, setErasureVerification] = useState<string | null>(null);
+  const [erasingOrganization, setErasingOrganization] = useState(false);
+  const [quotaDraft, setQuotaDraft] = useState<OrganizationQuotaInput>(EMPTY_QUOTA_DRAFT);
+  const [quotaConfirmed, setQuotaConfirmed] = useState(false);
+  const [savingQuota, setSavingQuota] = useState(false);
+  const [quotaMessage, setQuotaMessage] = useState<string | null>(null);
+  const [quotaError, setQuotaError] = useState<string | null>(null);
+  const [aiConsentVersion, setAiConsentVersion] = useState('');
+  const [aiEvidenceReference, setAiEvidenceReference] = useState('');
+  const [aiRepresentativeReference, setAiRepresentativeReference] = useState('');
+  const [aiEffectiveAt, setAiEffectiveAt] = useState('');
+  const [aiExpiresAt, setAiExpiresAt] = useState('');
+  const [aiConsentConfirmed, setAiConsentConfirmed] = useState(false);
+  const [aiWithdrawalReference, setAiWithdrawalReference] = useState('');
+  const [savingAiAuthorization, setSavingAiAuthorization] = useState(false);
+  const [aiMessage, setAiMessage] = useState<string | null>(null);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const erasureRequestInFlight = useRef(false);
 
   const setupLink = useMemo(() => getInviteLink(result), [result]);
   const regeneratedSetupLink = useMemo(
     () => getInviteLink(regenerateResult),
     [regenerateResult],
   );
+  const provisioningBlockers = getProvisioningBlockers(preflightResult);
+  const eraseEligible = Boolean(
+    preflightResult?.organization &&
+    preflightResult.organization.customerStatus === 'SUSPENDED' &&
+    erasureDryRunResult?.status === 'DRY_RUN' &&
+    erasureDryRunResult.dataDeleted === false &&
+    erasureDryRunResult.inventory.organizationId === preflightResult.organization.id,
+  );
+
+  function invalidateErasureState() {
+    setErasureSlugConfirmation('');
+    setErasureDryRunResult(null);
+    setErasureDryRunError(null);
+    setEraseSlugConfirmation('');
+    setErasePhraseConfirmation('');
+    setErasureResult(null);
+    setErasureError(null);
+    setErasureVerification(null);
+  }
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -46,10 +146,18 @@ export default function PilotReviewersPage() {
     setCopyMessage(null);
 
     try {
+      if (!invitationPurpose) {
+        setError('Choose Customer or Demo before creating the invitation.');
+        return;
+      }
+
       const normalizedEmail = normalizePilotReviewerEmail(email);
       setEmail(normalizedEmail);
 
-      if (!window.confirm(`Create pilot reviewer for: ${normalizedEmail}`)) {
+      const confirmationMessage = invitationPurpose === 'DEMO'
+        ? `Create demo invitation for: ${normalizedEmail}? This seeds synthetic sample data.`
+        : `Create customer invitation for: ${normalizedEmail}? No sample data will be created.`;
+      if (!window.confirm(confirmationMessage)) {
         return;
       }
 
@@ -57,6 +165,7 @@ export default function PilotReviewersPage() {
         name,
         email: normalizedEmail,
         workspaceName,
+        invitationPurpose,
         expiresAt,
       });
       setResult(response);
@@ -64,6 +173,15 @@ export default function PilotReviewersPage() {
       setError(getUserFriendlyErrorMessage(err, 'unknown'));
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  function handlePurposeChange(purpose: InvitationPurpose) {
+    setInvitationPurpose(purpose);
+    if (purpose === 'DEMO' && !workspaceName.trim()) {
+      setWorkspaceName(DEFAULT_WORKSPACE);
+    } else if (purpose === 'CUSTOMER' && workspaceName === DEFAULT_WORKSPACE) {
+      setWorkspaceName('');
     }
   }
 
@@ -127,24 +245,309 @@ export default function PilotReviewersPage() {
     }
   }
 
+  async function handlePreflight(event: FormEvent) {
+    event.preventDefault();
+    setPreflightError(null);
+    setPreflightResult(null);
+    setProvisionResult(null);
+    setProvisionError(null);
+    setProvisionSlugConfirmation('');
+    setSuspensionResult(null);
+    setSuspensionError(null);
+    setSlugConfirmation('');
+    setQuotaConfirmed(false);
+    setQuotaMessage(null);
+    setQuotaError(null);
+    setAiConsentConfirmed(false);
+    setAiMessage(null);
+    setAiError(null);
+    invalidateErasureState();
+    setRunningPreflight(true);
+
+    try {
+      const normalizedEmail = preflightEmail.trim().toLowerCase();
+      const organizationName = preflightOrganizationName.trim();
+      setPreflightEmail(normalizedEmail);
+      setPreflightOrganizationName(organizationName);
+      const response = await getCustomerPreflight({
+        email: normalizedEmail,
+        organizationName,
+      });
+      setPreflightResult(response);
+      setQuotaDraft(response.organization?.quota ?? EMPTY_QUOTA_DRAFT);
+    } catch (err) {
+      setPreflightError(getUserFriendlyErrorMessage(err, 'unknown'));
+    } finally {
+      setRunningPreflight(false);
+    }
+  }
+
+  async function handleConfigureQuota() {
+    const organization = preflightResult?.organization;
+    if (!organization || !quotaConfirmed || !isValidQuota(quotaDraft)) return;
+    if (!window.confirm(`Save the displayed quota policy for ${organization.name}?`)) return;
+
+    setSavingQuota(true);
+    setQuotaError(null);
+    setQuotaMessage(null);
+    try {
+      await configureOrganizationQuota(organization.id, quotaDraft);
+      setQuotaMessage('Organization quota configuration saved.');
+      setQuotaConfirmed(false);
+      const refreshed = await getCustomerPreflight({
+        email: preflightEmail,
+        organizationName: preflightOrganizationName,
+      });
+      setPreflightResult(refreshed);
+      setQuotaDraft(refreshed.organization?.quota ?? EMPTY_QUOTA_DRAFT);
+    } catch (err) {
+      setQuotaError(getUserFriendlyErrorMessage(err, 'unknown'));
+    } finally {
+      setSavingQuota(false);
+    }
+  }
+
+  async function handleAuthorizeAi() {
+    const organization = preflightResult?.organization;
+    if (
+      !organization ||
+      organization.customerStatus !== 'ACTIVE' ||
+      !aiConsentConfirmed ||
+      !aiConsentVersion.trim() ||
+      !aiEvidenceReference.trim() ||
+      !aiRepresentativeReference.trim() ||
+      !aiEffectiveAt
+    ) return;
+    if (!window.confirm(`Authorize AI document extraction for ${organization.name}?`)) return;
+
+    setSavingAiAuthorization(true);
+    setAiError(null);
+    setAiMessage(null);
+    try {
+      await authorizeOrganizationAi({
+        organizationId: organization.id,
+        consentVersion: aiConsentVersion.trim(),
+        evidenceReference: aiEvidenceReference.trim(),
+        authorizedRepresentativeReference: aiRepresentativeReference.trim(),
+        effectiveAt: new Date(aiEffectiveAt).toISOString(),
+        ...(aiExpiresAt ? { expiresAt: new Date(aiExpiresAt).toISOString() } : {}),
+      });
+      setAiMessage('AI document extraction authorization recorded.');
+      setAiConsentConfirmed(false);
+      setPreflightResult(await getCustomerPreflight({
+        email: preflightEmail,
+        organizationName: preflightOrganizationName,
+      }));
+    } catch (err) {
+      setAiError(getUserFriendlyErrorMessage(err, 'unknown'));
+    } finally {
+      setSavingAiAuthorization(false);
+    }
+  }
+
+  async function handleWithdrawAi() {
+    const organization = preflightResult?.organization;
+    if (!organization || !aiWithdrawalReference.trim()) return;
+    if (!window.confirm(`Withdraw AI document extraction authorization for ${organization.name}?`)) return;
+
+    setSavingAiAuthorization(true);
+    setAiError(null);
+    setAiMessage(null);
+    try {
+      await withdrawOrganizationAi({
+        organizationId: organization.id,
+        withdrawalReference: aiWithdrawalReference.trim(),
+      });
+      setAiMessage('AI document extraction authorization withdrawn.');
+      setAiWithdrawalReference('');
+      setPreflightResult(await getCustomerPreflight({
+        email: preflightEmail,
+        organizationName: preflightOrganizationName,
+      }));
+    } catch (err) {
+      setAiError(getUserFriendlyErrorMessage(err, 'unknown'));
+    } finally {
+      setSavingAiAuthorization(false);
+    }
+  }
+
+  async function handleProvisionCustomer() {
+    const user = preflightResult?.user;
+    const organization = preflightResult?.organization;
+    if (!organization || !user?.id || provisioningBlockers.length > 0) return;
+    if (provisionSlugConfirmation !== organization.slug) return;
+    if (!window.confirm(
+      `Provision ${organization.name} as an ACTIVE paid-pilot CUSTOMER? The selected user will become the organization OWNER.`,
+    )) return;
+
+    setProvisionError(null);
+    setProvisionResult(null);
+    setProvisioning(true);
+    try {
+      const response = await provisionPaidPilotCustomer({
+        organizationId: organization.id,
+        organizationSlug: organization.slug,
+        primaryAdminUserId: user.id,
+      });
+      setProvisionResult(response);
+      setProvisionSlugConfirmation('');
+      setPreflightResult(await getCustomerPreflight({
+        email: preflightEmail,
+        organizationName: preflightOrganizationName,
+      }));
+    } catch (err) {
+      setProvisionError(getUserFriendlyErrorMessage(err, 'unknown'));
+    } finally {
+      setProvisioning(false);
+    }
+  }
+
+  async function handleSuspendCustomer() {
+    const organization = preflightResult?.organization;
+    if (!organization || organization.customerStatus !== 'ACTIVE') return;
+    if (slugConfirmation !== organization.slug) return;
+    if (!window.confirm(
+      `Suspend access for ${organization.name}? Customer data will be retained, but login and existing sessions will be blocked.`,
+    )) return;
+
+    setSuspensionError(null);
+    setSuspensionResult(null);
+    setSuspending(true);
+    try {
+      const response = await suspendCustomerOrganization({
+        organizationId: organization.id,
+        organizationSlug: organization.slug,
+      });
+      setSuspensionResult(response);
+      setSlugConfirmation('');
+      setPreflightResult(await getCustomerPreflight({
+        email: preflightEmail,
+        organizationName: preflightOrganizationName,
+      }));
+    } catch (err) {
+      setSuspensionError(getUserFriendlyErrorMessage(err, 'unknown'));
+    } finally {
+      setSuspending(false);
+    }
+  }
+
+  async function handleErasureDryRun() {
+    const organization = preflightResult?.organization;
+    if (!organization || organization.customerStatus !== 'SUSPENDED') return;
+    if (erasureSlugConfirmation !== organization.slug) return;
+
+    setErasureDryRunError(null);
+    setErasureDryRunResult(null);
+    setRunningErasureDryRun(true);
+    try {
+      setErasureDryRunResult(
+        await runOrganizationErasureDryRun(organization.id),
+      );
+      setErasureSlugConfirmation('');
+    } catch (err) {
+      setErasureDryRunError(getUserFriendlyErrorMessage(err, 'unknown'));
+    } finally {
+      setRunningErasureDryRun(false);
+    }
+  }
+
+  async function handleEraseOrganization() {
+    const organization = preflightResult?.organization;
+    if (!organization || !eraseEligible || erasureRequestInFlight.current) return;
+    if (eraseSlugConfirmation !== organization.slug) return;
+    if (erasePhraseConfirmation !== 'ERASE ORGANIZATION') return;
+    if (!window.confirm(
+      `Permanently erase ${organization.name} and its owned data? This cannot be undone.`,
+    )) return;
+
+    erasureRequestInFlight.current = true;
+    setErasingOrganization(true);
+    setErasureError(null);
+    setErasureResult(null);
+    setErasureVerification(null);
+    try {
+      const response = await eraseOrganization({
+        organizationId: organization.id,
+        organizationSlug: organization.slug,
+      });
+      setErasureResult(response);
+      setEraseSlugConfirmation('');
+      setErasePhraseConfirmation('');
+      setErasureSlugConfirmation('');
+      setErasureDryRunResult(null);
+
+      try {
+        const verification = await getCustomerPreflight({
+          email: preflightEmail,
+          organizationName: preflightOrganizationName,
+        });
+        setPreflightResult(verification);
+        setErasureVerification(
+          !verification.user.exists && !verification.organization
+            ? 'Read-only verification confirmed that the organization, user, and membership are no longer present.'
+            : 'Read-only verification did not confirm complete removal. Review the current preflight result.',
+        );
+      } catch (verificationError) {
+        setErasureVerification(
+          `Organization erasure completed, but read-only verification failed: ${getUserFriendlyErrorMessage(verificationError, 'unknown')}`,
+        );
+      }
+    } catch (err) {
+      setErasureError(getUserFriendlyErrorMessage(err, 'unknown'));
+    } finally {
+      erasureRequestInFlight.current = false;
+      setErasingOrganization(false);
+    }
+  }
+
   return (
     <div style={pageStyle}>
       <header style={headerStyle}>
         <div>
-          <h1 style={titleStyle}>Pilot Reviewers</h1>
+          <h1 style={titleStyle}>Organization Invitations</h1>
           <p style={subtitleStyle}>
-            Create invite-only, read-only pilot reviewer accounts for the sample workspace.
+            Invite a clean paid-pilot customer or create a synthetic demo workspace.
           </p>
         </div>
       </header>
 
       <section style={noticeStyle}>
-        Pilot reviewers use sample data only. They can view records, Calculation Review, reports, and
-        submit feedback, but cannot upload, import, edit, delete, reset demo data, edit factors, or access admin pages.
+        Choose the invitation purpose explicitly. Customer invitations create no sample data. Demo
+        invitations create synthetic Golden Sample data for demonstrations and testing.
       </section>
 
       <form onSubmit={handleSubmit} style={formCardStyle}>
-        <h2 style={sectionTitleStyle}>Create Pilot Reviewer</h2>
+        <h2 style={sectionTitleStyle}>Create organization invitation</h2>
+
+        <fieldset style={purposeFieldsetStyle}>
+          <legend style={labelStyle}>Invitation purpose</legend>
+          <label style={purposeOptionStyle}>
+            <input
+              type="radio"
+              name="invitationPurpose"
+              value="CUSTOMER"
+              checked={invitationPurpose === 'CUSTOMER'}
+              onChange={() => handlePurposeChange('CUSTOMER')}
+              required
+            />
+            <span>
+              <strong>Customer</strong> — creates a clean paid-pilot organization with no sample data.
+            </span>
+          </label>
+          <label style={purposeOptionStyle}>
+            <input
+              type="radio"
+              name="invitationPurpose"
+              value="DEMO"
+              checked={invitationPurpose === 'DEMO'}
+              onChange={() => handlePurposeChange('DEMO')}
+              required
+            />
+            <span>
+              <strong>Demo</strong> — creates sample/demo workspace data for demonstrations and testing.
+            </span>
+          </label>
+        </fieldset>
 
         <div style={fieldGridStyle}>
           <label style={labelStyle}>
@@ -182,7 +585,11 @@ export default function PilotReviewersPage() {
               style={inputStyle}
             />
             <span style={helperTextStyle}>
-              Only sample/demo workspaces should be used for pilot reviewers.
+              {invitationPurpose === 'CUSTOMER'
+                ? 'Use the paid-pilot customer organization name.'
+                : invitationPurpose === 'DEMO'
+                  ? 'Use only a clearly synthetic workspace name.'
+                  : 'Choose the invitation purpose first.'}
             </span>
           </label>
 
@@ -198,14 +605,19 @@ export default function PilotReviewersPage() {
         </div>
 
         <div style={readonlySummaryStyle}>
-          <strong>Account settings:</strong> Account type `PILOT_REVIEWER`, role `REVIEWER`,
-          setup-link invite, password reset required, sample-workspace-only access.
+          {invitationPurpose === 'CUSTOMER' ? (
+            <><strong>Customer invitation:</strong> No sample data will be created. The normal setup-link and password flow will be used before provisioning.</>
+          ) : invitationPurpose === 'DEMO' ? (
+            <><strong>Demo invitation:</strong> Synthetic Golden Sample data will be created for demo and internal testing use.</>
+          ) : (
+            <><strong>Purpose required:</strong> Select Customer or Demo to continue.</>
+          )}
         </div>
 
         {error ? <div style={errorStyle}>{error}</div> : null}
 
-        <button type="submit" disabled={submitting} style={primaryButtonStyle(submitting)}>
-          {submitting ? 'Creating...' : 'Create Pilot Reviewer'}
+        <button type="submit" disabled={submitting || !invitationPurpose} style={primaryButtonStyle(submitting || !invitationPurpose)}>
+          {submitting ? 'Creating...' : 'Create invitation'}
         </button>
       </form>
 
@@ -216,6 +628,7 @@ export default function PilotReviewersPage() {
             <ResultItem label="Name" value={result.name || name} />
             <ResultItem label="Email" value={result.email || email} />
             <ResultItem label="Workspace" value={result.workspaceName || result.workspace || workspaceName} />
+            <ResultItem label="Invitation Purpose" value={result.invitationPurpose || invitationPurpose} />
             <ResultItem label="Account Type" value={result.accountType || 'PILOT_REVIEWER'} />
             <ResultItem label="Role" value={result.role || 'REVIEWER'} />
             <ResultItem label="Status" value={result.status || 'Active'} />
@@ -409,6 +822,585 @@ export default function PilotReviewersPage() {
           {deactivating ? 'Deactivating...' : 'Deactivate Pilot Reviewer'}
         </button>
       </form>
+
+      <section style={safeguardsSectionStyle} aria-labelledby="customer-safeguards-title">
+        <h2 id="customer-safeguards-title" style={safeguardsTitleStyle}>Customer safeguards</h2>
+
+        <form onSubmit={handlePreflight} style={formCardStyle}>
+          <h3 style={sectionTitleStyle}>Customer preflight</h3>
+          <p style={helperTextStyle}>
+            Check an external pilot account and organization before creating, provisioning,
+            suspending, or troubleshooting access.
+          </p>
+          <div style={fieldGridStyle}>
+            <label style={labelStyle}>
+              Preflight email
+              <input
+                type="text"
+                inputMode="email"
+                value={preflightEmail}
+                onChange={(event) => {
+                  setPreflightEmail(event.target.value);
+                  invalidateErasureState();
+                }}
+                onBlur={(event) => setPreflightEmail(event.target.value.trim().toLowerCase())}
+                placeholder="customer@example.com"
+                autoComplete="email"
+                style={inputStyle}
+              />
+            </label>
+            <label style={labelStyle}>
+              Organization name
+              <input
+                value={preflightOrganizationName}
+                onChange={(event) => {
+                  setPreflightOrganizationName(event.target.value);
+                  invalidateErasureState();
+                }}
+                placeholder="Customer organization"
+                style={inputStyle}
+              />
+            </label>
+          </div>
+          <p style={helperTextStyle}>Enter at least one lookup value. Preflight is read-only.</p>
+          {preflightError ? <div style={errorStyle}>{preflightError}</div> : null}
+          <button type="submit" disabled={runningPreflight} style={primaryButtonStyle(runningPreflight)}>
+            {runningPreflight ? 'Running preflight...' : 'Run preflight'}
+          </button>
+        </form>
+
+        {preflightResult ? (
+          <section style={resultCardStyle} aria-label="Customer preflight result">
+            <h3 style={sectionTitleStyle}>Preflight result</h3>
+            <h4 style={summaryHeadingStyle}>User</h4>
+            {!preflightResult.user.exists ? (
+              <div style={warningStyle}>No matching user found.</div>
+            ) : null}
+            <div style={resultGridStyle}>
+              <ResultItem label="Exists" value={yesNo(preflightResult.user.exists)} />
+              <ResultItem label="Email" value={preflightResult.user.normalizedEmail || 'Not available'} />
+              <ResultItem label="User ID" value={preflightResult.user.id || 'Not available'} />
+              <ResultItem label="Platform role" value={preflightResult.user.platformRole || 'Not available'} />
+              <ResultItem label="Account type" value={preflightResult.user.accountType || 'Not available'} />
+              <ResultItem label="Active" value={optionalYesNo(preflightResult.user.isActive)} />
+              <ResultItem label="Password setup required" value={optionalYesNo(preflightResult.user.passwordSetupRequired)} />
+              <ResultItem label="Invitation status" value={preflightResult.user.invitationStatus || 'Not available'} />
+              <ResultItem label="Membership role" value={preflightResult.user.membershipRole || 'Not available'} />
+            </div>
+
+            <h4 style={summaryHeadingStyle}>Organization</h4>
+            {!preflightResult.organization ? (
+              <div style={warningStyle}>No matching organization found.</div>
+            ) : (
+              <>
+                <div style={resultGridStyle}>
+                  <ResultItem label="Organization name" value={preflightResult.organization.name} />
+                  <ResultItem label="Organization ID" value={preflightResult.organization.id} />
+                  <ResultItem label="Slug" value={preflightResult.organization.slug} />
+                  <ResultItem label="Customer status" value={preflightResult.organization.customerStatus} />
+                  <ResultItem label="Provisioned at" value={preflightResult.organization.provisionedAt || 'Not provisioned'} />
+                  <ResultItem label="Active" value={yesNo(preflightResult.organization.isActive)} />
+                  <ResultItem label="Demo factors enabled" value={yesNo(preflightResult.organization.allowDemoFactorsForCalculations)} />
+                </div>
+
+                <h4 style={summaryHeadingStyle}>Data counts</h4>
+                <div style={resultGridStyle}>
+                  <ResultItem label="Activity records" value={String(preflightResult.organization.counts.activityData)} />
+                  <ResultItem label="Reports" value={String(preflightResult.organization.counts.reports)} />
+                  <ResultItem label="Documents" value={String(preflightResult.organization.counts.documents)} />
+                  <ResultItem label="Golden Sample artifacts" value={String(preflightResult.organization.counts.goldenSampleArtifacts)} />
+                  <ResultItem label="Memberships" value={String(preflightResult.organization.counts.memberships)} />
+                </div>
+
+                <h4 style={summaryHeadingStyle}>Quota</h4>
+                {preflightResult.organization.quota ? (
+                  <div style={resultGridStyle}>
+                    <ResultItem label="Enabled" value={optionalYesNo(preflightResult.organization.quota.enabled)} />
+                    <ResultItem label="Period days" value={optionalValue(preflightResult.organization.quota.periodDays)} />
+                    <ResultItem label="Upload limit" value={optionalValue(preflightResult.organization.quota.uploadLimit)} />
+                    <ResultItem label="Daily upload limit" value={optionalValue(preflightResult.organization.quota.dailyUploadLimit)} />
+                    <ResultItem label="Max file size (bytes)" value={optionalValue(preflightResult.organization.quota.maxFileSizeBytes)} />
+                    <ResultItem label="Extraction concurrency" value={optionalValue(preflightResult.organization.quota.maxConcurrentExtractions)} />
+                    <ResultItem label="Import row limit" value={optionalValue(preflightResult.organization.quota.maxImportRows)} />
+                  </div>
+                ) : <p style={helperTextStyle}>No organization quota configured.</p>}
+
+                <h4 style={summaryHeadingStyle}>AI authorization</h4>
+                {preflightResult.organization.aiAuthorization ? (
+                  <div style={resultGridStyle}>
+                    <ResultItem label="Status" value={preflightResult.organization.aiAuthorization.status || 'Not available'} />
+                    <ResultItem label="Provider" value={preflightResult.organization.aiAuthorization.provider || 'Not available'} />
+                    <ResultItem label="Processing scope" value={preflightResult.organization.aiAuthorization.processingScope || 'Not available'} />
+                    <ResultItem label="Consent version" value={preflightResult.organization.aiAuthorization.consentVersion || 'Not available'} />
+                    <ResultItem label="Effective date" value={preflightResult.organization.aiAuthorization.effectiveAt || 'Not available'} />
+                    <ResultItem label="Expiry" value={preflightResult.organization.aiAuthorization.expiresAt || 'Not available'} />
+                    <ResultItem label="Withdrawn date" value={preflightResult.organization.aiAuthorization.withdrawnAt || 'Not available'} />
+                  </div>
+                ) : <p style={helperTextStyle}>No organization AI authorization configured.</p>}
+              </>
+            )}
+          </section>
+        ) : null}
+
+        {preflightResult?.organization ? (
+          <section style={provisionCardStyle} aria-label="Organization quota configuration">
+            <h3 style={sectionTitleStyle}>Organization pilot quota</h3>
+            <p style={helperTextStyle}>
+              Quotas apply only to this trusted preflight organization. Loading the approved
+              synthetic-pilot profile does not save it until you confirm and submit.
+            </p>
+            <div style={readonlySummaryStyle}>
+              <div><strong>Organization:</strong> {preflightResult.organization.name}</div>
+              <div><strong>Organization ID:</strong> {preflightResult.organization.id}</div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setQuotaDraft(APPROVED_SYNTHETIC_PILOT_QUOTA);
+                setQuotaConfirmed(false);
+                setQuotaMessage(null);
+              }}
+              style={secondaryButtonStyle}
+            >
+              Load approved synthetic-pilot profile
+            </button>
+            <label style={purposeOptionStyle}>
+              <input
+                type="checkbox"
+                checked={quotaDraft.enabled}
+                onChange={(event) => setQuotaDraft({ ...quotaDraft, enabled: event.target.checked })}
+              />
+              <span>Enable this organization quota policy</span>
+            </label>
+            <div style={fieldGridStyle}>
+              {QUOTA_FIELDS.map(([key, label]) => (
+                <label key={key} style={labelStyle}>
+                  {label}
+                  <input
+                    type="number"
+                    min={1}
+                    value={quotaDraft[key] || ''}
+                    onChange={(event) => setQuotaDraft({
+                      ...quotaDraft,
+                      [key]: Number(event.target.value),
+                    })}
+                    style={inputStyle}
+                  />
+                </label>
+              ))}
+            </div>
+            <label style={purposeOptionStyle}>
+              <input
+                type="checkbox"
+                checked={quotaConfirmed}
+                onChange={(event) => setQuotaConfirmed(event.target.checked)}
+              />
+              <span>I confirm these limits are intended for this exact organization.</span>
+            </label>
+            {quotaError ? <div style={errorStyle}>{quotaError}</div> : null}
+            {quotaMessage ? <div style={successStyle}>{quotaMessage}</div> : null}
+            <button
+              type="button"
+              onClick={handleConfigureQuota}
+              disabled={savingQuota || !quotaConfirmed || !isValidQuota(quotaDraft)}
+              style={primaryButtonStyle(savingQuota || !quotaConfirmed || !isValidQuota(quotaDraft))}
+            >
+              {savingQuota ? 'Saving quota...' : 'Save organization quota'}
+            </button>
+          </section>
+        ) : null}
+
+        {preflightResult?.organization ? (
+          <section style={provisionCardStyle} aria-label="Organization AI authorization">
+            <h3 style={sectionTitleStyle}>AI document extraction authorization</h3>
+            <p style={warningStyle}>
+              AI document extraction is organization scoped and is not enabled by invitation,
+              password setup, or provisioning. Use synthetic or test data only. Do not upload real
+              client, employee, customer, or confidential business data during this pilot.
+            </p>
+            <div style={resultGridStyle}>
+              <ResultItem label="Organization" value={preflightResult.organization.name} />
+              <ResultItem label="Organization ID" value={preflightResult.organization.id} />
+              <ResultItem label="Status" value={preflightResult.organization.aiAuthorization?.status ?? 'NOT_CONFIGURED'} />
+              <ResultItem label="Provider" value={preflightResult.organization.aiAuthorization?.provider ?? 'OPENAI'} />
+              <ResultItem label="Scope" value={preflightResult.organization.aiAuthorization?.processingScope ?? 'DOCUMENT_EXTRACTION'} />
+              <ResultItem label="Effective at" value={preflightResult.organization.aiAuthorization?.effectiveAt ?? 'Not available'} />
+              <ResultItem label="Expires at" value={preflightResult.organization.aiAuthorization?.expiresAt ?? 'Not set'} />
+              <ResultItem label="Withdrawn at" value={preflightResult.organization.aiAuthorization?.withdrawnAt ?? 'Not withdrawn'} />
+            </div>
+            <div style={fieldGridStyle}>
+              <label style={labelStyle}>
+                Consent version
+                <input value={aiConsentVersion} onChange={(event) => setAiConsentVersion(event.target.value)} style={inputStyle} />
+              </label>
+              <label style={labelStyle}>
+                Consent evidence reference
+                <input value={aiEvidenceReference} onChange={(event) => setAiEvidenceReference(event.target.value)} style={inputStyle} />
+              </label>
+              <label style={labelStyle}>
+                Authorized representative reference
+                <input value={aiRepresentativeReference} onChange={(event) => setAiRepresentativeReference(event.target.value)} style={inputStyle} />
+              </label>
+              <label style={labelStyle}>
+                Effective date and time
+                <input type="datetime-local" value={aiEffectiveAt} onChange={(event) => setAiEffectiveAt(event.target.value)} style={inputStyle} />
+              </label>
+              <label style={labelStyle}>
+                Optional expiry date and time
+                <input type="datetime-local" value={aiExpiresAt} onChange={(event) => setAiExpiresAt(event.target.value)} style={inputStyle} />
+              </label>
+            </div>
+            <label style={purposeOptionStyle}>
+              <input
+                type="checkbox"
+                checked={aiConsentConfirmed}
+                onChange={(event) => setAiConsentConfirmed(event.target.checked)}
+              />
+              <span>I confirm that the organization has explicitly authorized AI document extraction for synthetic/test data.</span>
+            </label>
+            {preflightResult.organization.customerStatus !== 'ACTIVE' ? (
+              <div style={warningStyle}>AI authorization is available only after the customer organization is ACTIVE.</div>
+            ) : null}
+            {aiError ? <div style={errorStyle}>{aiError}</div> : null}
+            {aiMessage ? <div style={successStyle}>{aiMessage}</div> : null}
+            <button
+              type="button"
+              onClick={handleAuthorizeAi}
+              disabled={
+                savingAiAuthorization ||
+                preflightResult.organization.customerStatus !== 'ACTIVE' ||
+                !aiConsentConfirmed ||
+                !aiConsentVersion.trim() ||
+                !aiEvidenceReference.trim() ||
+                !aiRepresentativeReference.trim() ||
+                !aiEffectiveAt
+              }
+              style={primaryButtonStyle(
+                savingAiAuthorization ||
+                preflightResult.organization.customerStatus !== 'ACTIVE' ||
+                !aiConsentConfirmed ||
+                !aiConsentVersion.trim() ||
+                !aiEvidenceReference.trim() ||
+                !aiRepresentativeReference.trim() ||
+                !aiEffectiveAt,
+              )}
+            >
+              {savingAiAuthorization ? 'Saving authorization...' : 'Authorize AI document extraction'}
+            </button>
+            <label style={labelStyle}>
+              Withdrawal evidence reference
+              <input
+                value={aiWithdrawalReference}
+                onChange={(event) => setAiWithdrawalReference(event.target.value)}
+                style={inputStyle}
+              />
+            </label>
+            <button
+              type="button"
+              onClick={handleWithdrawAi}
+              disabled={
+                savingAiAuthorization ||
+                preflightResult.organization.aiAuthorization?.status !== 'ENABLED' ||
+                !aiWithdrawalReference.trim()
+              }
+              style={dangerButtonStyle(
+                savingAiAuthorization ||
+                preflightResult.organization.aiAuthorization?.status !== 'ENABLED' ||
+                !aiWithdrawalReference.trim(),
+              )}
+            >
+              Withdraw AI authorization
+            </button>
+          </section>
+        ) : null}
+
+        {erasureResult ? (
+          <section style={successStyle} aria-label="Organization erasure result">
+            <h3 style={sectionTitleStyle}>Organization erased successfully.</h3>
+            <div style={resultGridStyle}>
+              <ResultItem label="Status" value={erasureResult.status} />
+              {'inventory' in erasureResult ? (
+                <>
+                  <ResultItem label="Organizations" value="1" />
+                  {ERASURE_INVENTORY_FIELDS.map(([key, label]) => (
+                    <ResultItem
+                      key={key}
+                      label={label}
+                      value={String(erasureResult.inventory[key])}
+                    />
+                  ))}
+                  <ResultItem label="Deleted physical files" value={String(erasureResult.deletedPhysicalFiles)} />
+                  <ResultItem label="Already missing physical files" value={String(erasureResult.alreadyMissingPhysicalFiles)} />
+                </>
+              ) : null}
+            </div>
+            {erasureVerification ? <p>{erasureVerification}</p> : null}
+          </section>
+        ) : null}
+
+        {preflightResult ? (
+          <section style={provisionCardStyle} aria-label="Provision paid-pilot customer">
+            <h3 style={sectionTitleStyle}>Provision paid-pilot customer</h3>
+            <p style={helperTextStyle}>
+              Convert an eligible invited pilot account into an ACTIVE CUSTOMER organization
+              with the selected user as OWNER.
+            </p>
+            <div style={resultGridStyle}>
+              <ResultItem label="Organization name" value={preflightResult.organization?.name || 'Not available'} />
+              <ResultItem label="Organization ID" value={preflightResult.organization?.id || 'Not available'} />
+              <ResultItem label="Organization slug" value={preflightResult.organization?.slug || 'Not available'} />
+              <ResultItem label="User email" value={preflightResult.user.normalizedEmail || 'Not available'} />
+              <ResultItem label="User ID" value={preflightResult.user.id || 'Not available'} />
+              <ResultItem label="Customer status" value={preflightResult.organization?.customerStatus || 'Not available'} />
+              <ResultItem label="Account type" value={preflightResult.user.accountType || 'Not available'} />
+              <ResultItem label="Membership role" value={preflightResult.user.membershipRole || 'Not available'} />
+              <ResultItem
+                label="Golden Sample artifacts"
+                value={preflightResult.organization
+                  ? String(preflightResult.organization.counts.goldenSampleArtifacts)
+                  : 'Not available'}
+              />
+            </div>
+
+            {provisioningBlockers.length > 0 ? (
+              <div style={warningStyle}>
+                <strong>Provisioning unavailable:</strong>
+                <ul style={reasonListStyle}>
+                  {provisioningBlockers.map((reason) => <li key={reason}>{reason}</li>)}
+                </ul>
+              </div>
+            ) : (
+              <div style={readonlySummaryStyle}>
+                All provisioning preconditions passed. Confirm the exact organization slug to continue.
+              </div>
+            )}
+
+            <label style={labelStyle}>
+              Type the organization slug to confirm provisioning
+              <input
+                value={provisionSlugConfirmation}
+                onChange={(event) => setProvisionSlugConfirmation(event.target.value)}
+                disabled={!preflightResult.organization || provisioningBlockers.length > 0}
+                style={inputStyle}
+                autoComplete="off"
+              />
+            </label>
+            {provisionError ? <div style={errorStyle}>{provisionError}</div> : null}
+            {provisionResult ? (
+              <div style={successStyle}>
+                {provisionResult.status === 'ALREADY_PROVISIONED'
+                  ? 'This customer organization is already provisioned.'
+                  : 'Customer organization provisioned.'}
+                <div>Status: {provisionResult.status}</div>
+                <div>Organization ID: {provisionResult.organizationId}</div>
+                <div>Primary admin user ID: {provisionResult.primaryAdminUserId}</div>
+                <div>Provisioned at: {provisionResult.provisionedAt}</div>
+              </div>
+            ) : null}
+            <button
+              type="button"
+              onClick={handleProvisionCustomer}
+              disabled={
+                provisioning ||
+                provisioningBlockers.length > 0 ||
+                !preflightResult.organization ||
+                provisionSlugConfirmation !== preflightResult.organization.slug
+              }
+              style={primaryButtonStyle(
+                provisioning ||
+                provisioningBlockers.length > 0 ||
+                !preflightResult.organization ||
+                provisionSlugConfirmation !== preflightResult.organization.slug,
+              )}
+            >
+              {provisioning ? 'Provisioning...' : 'Provision paid-pilot customer'}
+            </button>
+          </section>
+        ) : null}
+
+        {preflightResult?.organization ? (
+          <section style={suspendCardStyle} aria-label="Suspend customer access">
+            <h3 style={sectionTitleStyle}>Suspend customer access</h3>
+            <p style={helperTextStyle}>
+              Suspension blocks login and existing authenticated sessions without deleting customer data.
+            </p>
+            <div style={readonlySummaryStyle}>
+              <div><strong>Organization:</strong> {preflightResult.organization.name}</div>
+              <div><strong>Slug:</strong> {preflightResult.organization.slug}</div>
+            </div>
+            <label style={labelStyle}>
+              Type the organization slug to confirm
+              <input
+                value={slugConfirmation}
+                onChange={(event) => setSlugConfirmation(event.target.value)}
+                style={inputStyle}
+                autoComplete="off"
+              />
+            </label>
+            {preflightResult.organization.customerStatus !== 'ACTIVE' ? (
+              <div style={warningStyle}>
+                Suspension is available only when customer status is ACTIVE.
+              </div>
+            ) : null}
+            {suspensionError ? <div style={errorStyle}>{suspensionError}</div> : null}
+            {suspensionResult ? (
+              <div style={successStyle}>
+                {suspensionResult.status === 'ALREADY_SUSPENDED'
+                  ? 'This customer organization is already suspended.'
+                  : 'Customer access suspended.'}
+                <div>Status: {suspensionResult.status}</div>
+                <div>Organization ID: {suspensionResult.organizationId}</div>
+              </div>
+            ) : null}
+            <button
+              type="button"
+              onClick={handleSuspendCustomer}
+              disabled={
+                suspending ||
+                preflightResult.organization.customerStatus !== 'ACTIVE' ||
+                slugConfirmation !== preflightResult.organization.slug
+              }
+              style={dangerButtonStyle(
+                suspending ||
+                preflightResult.organization.customerStatus !== 'ACTIVE' ||
+                slugConfirmation !== preflightResult.organization.slug,
+              )}
+            >
+              {suspending ? 'Suspending...' : 'Suspend customer'}
+            </button>
+          </section>
+        ) : null}
+
+        {preflightResult?.organization ? (
+          <section style={erasureDryRunCardStyle} aria-label="Organization erasure dry-run">
+            <h3 style={sectionTitleStyle}>Organization erasure dry-run</h3>
+            <p style={helperTextStyle}>
+              Preview what would be deleted if this organization were erased. This operation does not delete data.
+            </p>
+            <div style={resultGridStyle}>
+              <ResultItem label="Organization name" value={preflightResult.organization.name} />
+              <ResultItem label="Organization ID" value={preflightResult.organization.id} />
+              <ResultItem label="Organization slug" value={preflightResult.organization.slug} />
+              <ResultItem label="Lifecycle" value={preflightResult.organization.customerStatus} />
+              <ResultItem label="User email" value={preflightResult.user.normalizedEmail || 'Not available'} />
+            </div>
+            {preflightResult.organization.customerStatus !== 'SUSPENDED' ? (
+              <div style={warningStyle}>
+                Erasure dry-run is available only when customer status is SUSPENDED.
+              </div>
+            ) : null}
+            <label style={labelStyle}>
+              Type the organization slug to confirm dry-run
+              <input
+                value={erasureSlugConfirmation}
+                onChange={(event) => setErasureSlugConfirmation(event.target.value)}
+                disabled={preflightResult.organization.customerStatus !== 'SUSPENDED'}
+                style={inputStyle}
+                autoComplete="off"
+              />
+            </label>
+            {erasureDryRunError ? <div style={errorStyle}>{erasureDryRunError}</div> : null}
+            {erasureDryRunResult ? (
+              <div style={successStyle}>
+                <strong>Erasure dry-run complete. No data was deleted.</strong>
+                <div style={resultGridStyle}>
+                  <ResultItem label="Status" value={erasureDryRunResult.status} />
+                  <ResultItem label="dataDeleted" value={String(erasureDryRunResult.dataDeleted)} />
+                  <ResultItem label="Organizations" value="1" />
+                  {ERASURE_INVENTORY_FIELDS.map(([key, label]) => (
+                    <ResultItem
+                      key={key}
+                      label={label}
+                      value={String(erasureDryRunResult!.inventory[key])}
+                    />
+                  ))}
+                </div>
+                <p style={helperTextStyle}>
+                  Global and shared factor records are excluded from organization erasure.
+                </p>
+              </div>
+            ) : null}
+            <button
+              type="button"
+              onClick={handleErasureDryRun}
+              disabled={
+                runningErasureDryRun ||
+                preflightResult.organization.customerStatus !== 'SUSPENDED' ||
+                erasureSlugConfirmation !== preflightResult.organization.slug
+              }
+              style={primaryButtonStyle(
+                runningErasureDryRun ||
+                preflightResult.organization.customerStatus !== 'SUSPENDED' ||
+                erasureSlugConfirmation !== preflightResult.organization.slug,
+              )}
+            >
+              {runningErasureDryRun ? 'Running erasure dry-run...' : 'Run erasure dry-run'}
+            </button>
+
+            {eraseEligible ? (
+              <section style={eraseCardStyle} aria-label="Erase organization">
+                <h3 style={dangerTitleStyle}>Erase organization</h3>
+                <div style={destructiveWarningStyle}>
+                  <strong>This permanently deletes this organization and its owned data. This action cannot be undone.</strong>
+                </div>
+                <div style={resultGridStyle}>
+                  <ResultItem label="Organization name" value={preflightResult.organization.name} />
+                  <ResultItem label="Organization ID" value={preflightResult.organization.id} />
+                  <ResultItem label="Organization slug" value={preflightResult.organization.slug} />
+                  <ResultItem label="Lifecycle" value={preflightResult.organization.customerStatus} />
+                  <ResultItem label="User email" value={preflightResult.user.normalizedEmail || 'Not available'} />
+                  <ResultItem label="Organizations" value="1" />
+                  {ERASURE_INVENTORY_FIELDS.map(([key, label]) => (
+                    <ResultItem
+                      key={key}
+                      label={label}
+                      value={String(erasureDryRunResult!.inventory[key])}
+                    />
+                  ))}
+                </div>
+                <p style={helperTextStyle}>
+                  Global/shared emission factors are not part of this organization deletion.
+                </p>
+                <label style={labelStyle}>
+                  Type the exact organization slug
+                  <input
+                    value={eraseSlugConfirmation}
+                    onChange={(event) => setEraseSlugConfirmation(event.target.value)}
+                    style={inputStyle}
+                    autoComplete="off"
+                  />
+                </label>
+                <label style={labelStyle}>
+                  Type ERASE ORGANIZATION to confirm
+                  <input
+                    value={erasePhraseConfirmation}
+                    onChange={(event) => setErasePhraseConfirmation(event.target.value)}
+                    style={inputStyle}
+                    autoComplete="off"
+                  />
+                </label>
+                {erasureError ? <div style={errorStyle}>{erasureError}</div> : null}
+                <button
+                  type="button"
+                  onClick={handleEraseOrganization}
+                  disabled={
+                    erasingOrganization ||
+                    eraseSlugConfirmation !== preflightResult.organization.slug ||
+                    erasePhraseConfirmation !== 'ERASE ORGANIZATION'
+                  }
+                  style={dangerButtonStyle(
+                    erasingOrganization ||
+                    eraseSlugConfirmation !== preflightResult.organization.slug ||
+                    erasePhraseConfirmation !== 'ERASE ORGANIZATION',
+                  )}
+                >
+                  {erasingOrganization ? 'Erasing organization...' : 'Permanently erase organization'}
+                </button>
+              </section>
+            ) : null}
+          </section>
+        ) : null}
+      </section>
     </div>
   );
 }
@@ -427,6 +1419,95 @@ function ResultItem({ label, value }: { label: string; value: string }) {
     </div>
   );
 }
+
+function yesNo(value: boolean) {
+  return value ? 'Yes' : 'No';
+}
+
+function optionalYesNo(value: boolean | undefined) {
+  return value === undefined ? 'Not available' : yesNo(value);
+}
+
+function optionalValue(value: number | undefined) {
+  return value === undefined ? 'Not available' : String(value);
+}
+
+function isValidQuota(value: OrganizationQuotaInput) {
+  return (
+    Number.isInteger(value.periodDays) && value.periodDays > 0 && value.periodDays <= 365 &&
+    Number.isInteger(value.uploadLimit) && value.uploadLimit > 0 &&
+    Number.isInteger(value.dailyUploadLimit) && value.dailyUploadLimit > 0 &&
+    Number.isInteger(value.maxFileSizeBytes) && value.maxFileSizeBytes > 0 && value.maxFileSizeBytes <= 10_485_760 &&
+    Number.isInteger(value.maxConcurrentExtractions) && value.maxConcurrentExtractions > 0 &&
+    Number.isInteger(value.maxImportRows) && value.maxImportRows > 0
+  );
+}
+
+const QUOTA_FIELDS: ReadonlyArray<[
+  Exclude<keyof OrganizationQuotaInput, 'enabled'>,
+  string,
+]> = [
+  ['periodDays', 'Period days'],
+  ['uploadLimit', 'Period upload limit'],
+  ['dailyUploadLimit', 'Daily upload limit'],
+  ['maxFileSizeBytes', 'Maximum file size (bytes)'],
+  ['maxConcurrentExtractions', 'Extraction concurrency'],
+  ['maxImportRows', 'Maximum spreadsheet rows'],
+];
+
+function getProvisioningBlockers(result: CustomerPreflightResponse | null) {
+  if (!result) return ['Run preflight before provisioning.'];
+  const blockers: string[] = [];
+  const { user, organization } = result;
+  if (!user.exists || !user.id) blockers.push('A matching user is required.');
+  if (!organization) blockers.push('A matching organization is required.');
+  if (organization && !['PENDING', 'PILOT'].includes(organization.customerStatus)) {
+    blockers.push('Organization status must be PENDING or PILOT.');
+  }
+  if (organization && user.organizationId !== organization.id) {
+    blockers.push('The user must belong to the selected organization.');
+  }
+  if (user.accountType !== 'PILOT_REVIEWER') {
+    blockers.push('The user account type must be PILOT_REVIEWER.');
+  }
+  if (user.isActive !== true) blockers.push('The user must be active.');
+  if (user.passwordSetupRequired !== false || user.invitationStatus === 'pending') {
+    blockers.push('Password setup must be complete.');
+  }
+  if (organization && organization.counts.goldenSampleArtifacts > 0) {
+    blockers.push('Golden Sample artifacts must be removed before provisioning.');
+  }
+  return blockers;
+}
+
+const ERASURE_INVENTORY_FIELDS: ReadonlyArray<[
+  Exclude<keyof OrganizationErasureInventory, 'organizationId' | 'organizationSlug'>,
+  string,
+]> = [
+  ['users', 'Users'],
+  ['memberships', 'Memberships'],
+  ['facilities', 'Facilities'],
+  ['assets', 'Assets'],
+  ['documents', 'Documents'],
+  ['physicalFiles', 'Physical files'],
+  ['documentExtractions', 'Document extractions'],
+  ['spreadsheetReviewRows', 'Spreadsheet review rows'],
+  ['activityRecords', 'ActivityData'],
+  ['calculationSnapshots', 'Calculation snapshots'],
+  ['importBatches', 'Import batches'],
+  ['metricResults', 'Metric results'],
+  ['reports', 'Reports'],
+  ['reportArtifacts', 'Report artifacts'],
+  ['customConversionFactors', 'Custom factors'],
+  ['auditLogs', 'Audit logs'],
+  ['activityEvents', 'Activity events'],
+  ['aiJobs', 'AI jobs'],
+  ['feedback', 'Feedback'],
+  ['quotaPolicies', 'Quota policies'],
+  ['quotaPeriods', 'Quota periods'],
+  ['quotaUsages', 'Quota usage records'],
+  ['aiAuthorizations', 'AI authorizations'],
+];
 
 const pageStyle: React.CSSProperties = {
   maxWidth: 980,
@@ -476,6 +1557,72 @@ const deactivateCardStyle: React.CSSProperties = {
   borderColor: '#fecaca',
 };
 
+const safeguardsSectionStyle: React.CSSProperties = {
+  display: 'grid',
+  gap: 18,
+  marginTop: 32,
+  paddingTop: 24,
+  borderTop: '2px solid #cbd5e1',
+};
+
+const safeguardsTitleStyle: React.CSSProperties = {
+  ...titleStyle,
+  fontSize: 24,
+};
+
+const suspendCardStyle: React.CSSProperties = {
+  ...formCardStyle,
+  borderColor: '#fca5a5',
+  background: '#fffafa',
+};
+
+const provisionCardStyle: React.CSSProperties = {
+  ...formCardStyle,
+  borderColor: '#facc15',
+  background: '#fffdf5',
+};
+
+const erasureDryRunCardStyle: React.CSSProperties = {
+  ...formCardStyle,
+  borderColor: '#93c5fd',
+  background: '#f8fbff',
+};
+
+const eraseCardStyle: React.CSSProperties = {
+  display: 'grid',
+  gap: 16,
+  padding: 18,
+  borderRadius: 14,
+  border: '2px solid #b91c1c',
+  background: '#fff7f7',
+};
+
+const dangerTitleStyle: React.CSSProperties = {
+  margin: 0,
+  color: '#991b1b',
+  fontSize: 20,
+};
+
+const destructiveWarningStyle: React.CSSProperties = {
+  padding: 14,
+  borderRadius: 10,
+  border: '1px solid #ef4444',
+  background: '#fef2f2',
+  color: '#991b1b',
+  lineHeight: 1.5,
+};
+
+const reasonListStyle: React.CSSProperties = {
+  margin: '8px 0 0',
+  paddingLeft: 20,
+};
+
+const summaryHeadingStyle: React.CSSProperties = {
+  margin: '4px 0 0',
+  color: '#334155',
+  fontSize: 16,
+};
+
 const formCardWithMarginStyle: React.CSSProperties = {
   ...formCardStyle,
   marginTop: 18,
@@ -498,6 +1645,23 @@ const labelStyle: React.CSSProperties = {
   gap: 6,
   color: '#0f172a',
   fontWeight: 800,
+};
+
+const purposeFieldsetStyle: React.CSSProperties = {
+  display: 'grid',
+  gap: 10,
+  margin: 0,
+  padding: 14,
+  borderRadius: 10,
+  border: '1px solid #cbd5e1',
+};
+
+const purposeOptionStyle: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'flex-start',
+  gap: 10,
+  color: '#334155',
+  lineHeight: 1.5,
 };
 
 const inputStyle: React.CSSProperties = {

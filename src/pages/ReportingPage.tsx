@@ -61,6 +61,7 @@ import {
 } from '../reports/components/ReportPresentationSections';
 import { useReportData, type ReportRouteState } from '../reports/hooks/useReportData';
 import { useReportExports } from '../reports/hooks/useReportExports';
+import type { Scope2AccountingDisclosure } from '../reports/domain/buildScope2Accounting';
 const REPORT_SECTION_DEFAULTS = {
   reportScope: true,
   executiveSummary: true,
@@ -109,6 +110,7 @@ export default function ReportingPage() {
     loading,
     error,
     isPreparingReportData,
+    isExportReady,
     refetch: loadReportData,
     draftPeriodStart,
     draftPeriodEnd,
@@ -265,7 +267,10 @@ const facilityThresholdReferenceRows = useMemo(
   [siteFacilityBreakdownRows],
 );
 
-function buildScopeNarrative(scopeSummary: Record<string, number>) {
+function buildScopeNarrative(
+  scopeSummary: Record<string, number>,
+  scope2Accounting: Scope2AccountingDisclosure,
+) {
   const scope1 = scopeSummary['Scope 1'] ?? 0;
   const scope2 = scopeSummary['Scope 2'] ?? 0;
   const scope3 = scopeSummary['Scope 3'] ?? 0;
@@ -280,7 +285,7 @@ function buildScopeNarrative(scopeSummary: Record<string, number>) {
 
   if (scope2 > 0) {
     lines.push(
-      `Scope 2 emissions are associated with purchased electricity consumed by the organization.`
+      `${scope2Accounting.scopeLabel} emissions are associated with purchased electricity consumed by the organization. ${scope2Accounting.marketBasedDisclosure}`
     );
   }
 
@@ -315,8 +320,8 @@ function handleExportMenuItem(callback: () => void | Promise<void>) {
 }
 
 const scopeNarrative = useMemo(() => {
-  return buildScopeNarrative(scopeSummary);
-}, [scopeSummary]);
+  return buildScopeNarrative(scopeSummary, reportData.scopeBreakdown.scope2Accounting);
+}, [scopeSummary, reportData.scopeBreakdown.scope2Accounting]);
 
 function getFullYearShortcutYears() {
   const currentYear = new Date().getFullYear();
@@ -377,11 +382,11 @@ function formatWorkflowEventSummary(event: ActivityEventItem) {
   };
 
   if (event.eventName === 'ACTIVITY_RECORD_IMPORTED') {
-    return `${countLabel(metadata.createdRecordCount ?? metadata.count, 'activity record')} imported${sourceFile ? ` from ${sourceFile}` : ''}. ${countLabel(metadata.trackedMetricCount, 'tracked metric')}; ${countLabel(metadata.unresolvedRowCount, 'row')} still requiring review.`;
+    return `${countLabel(metadata.createdRecordCount ?? metadata.count, 'activity record')} imported${sourceFile ? ` from ${sourceFile}` : ''}. ${countLabel(metadata.trackedMetricCount, 'tracked metric')}; ${countLabel(metadata.unresolvedRowCount, 'row')} still needing attention.`;
   }
 
   if (event.eventName === 'FILE_UPLOADED' || event.eventName === 'DOCUMENT_UPLOADED') {
-    return `${sourceFile || 'Source file'} uploaded as ${metadata.sourceType || 'Source Review Required'}.`;
+    return `${sourceFile || 'Source file'} uploaded as ${metadata.sourceType || 'Source Information Needed'}.`;
   }
 
   if (event.eventName === 'DOCUMENT_EXTRACT_SUCCEEDED') {
@@ -389,7 +394,7 @@ function formatWorkflowEventSummary(event: ActivityEventItem) {
   }
 
   if (event.eventName === 'DATA_EXTRACTED') {
-    return `Draft records created${sourceFile ? ` from ${sourceFile}` : ''}: ${countLabel(metadata.readyCount, 'ready record')}, ${countLabel(metadata.trackedMetricCount, 'tracked metric')}, ${countLabel(metadata.requiresReviewCount, 'record')} requiring review.`;
+    return `Draft records created${sourceFile ? ` from ${sourceFile}` : ''}: ${countLabel(metadata.readyCount, 'ready record')}, ${countLabel(metadata.trackedMetricCount, 'tracked metric')}, ${countLabel(metadata.requiresReviewCount, 'record')} needing attention.`;
   }
 
   if (event.eventName === 'RECORDS_IMPORTED') {
@@ -508,12 +513,13 @@ const {
 } = useReportExports({
   report: reportData,
   hasReportOutput,
+  isExportReady,
   page: location.pathname,
   url: typeof window !== 'undefined' ? window.location.href : '',
   reportScope,
   onWorkflowEventsRefresh: loadWorkflowEvents,
 });
-const exportDisabled = !hasReportOutput || exporting !== null;
+const exportDisabled = !hasReportOutput || !isExportReady || exporting !== null;
 const exportDisabledTitle = exportDisabled
   ? exporting
     ? 'Export in progress.'
@@ -595,7 +601,7 @@ function setAllReportSections(expanded: boolean) {
 
       <CollapsibleReportSection
         id="report-scope-report-section"
-        title="Report Scope"
+        title="Report scope"
         summary={reportPeriod}
         expanded={expandedSections.reportScope}
         onToggle={() => toggleReportSection('reportScope')}
@@ -632,11 +638,11 @@ function setAllReportSections(expanded: boolean) {
       </CollapsibleReportSection>
       {!isPilotReviewerAccount && reportScope === 'selectedDocuments' ? (
         <div style={selectionNoticeStyle}>
-          Report Scope: Selected Documents ({selectedDocumentIds.length})
+          Report scope: Selected documents ({selectedDocumentIds.length})
         </div>
       ) : !isPilotReviewerAccount && reportScope === 'selectedRecords' ? (
         <div style={selectionNoticeStyle}>
-          Report Scope: Selected Records ({selectedRecordIds.length})
+          Report scope: Selected records ({selectedRecordIds.length})
         </div>
       ) : null}
       {!isPilotReviewerAccount && reportScope === 'selectedDocuments' && !loading && activities.length === 0 ? (
@@ -685,8 +691,8 @@ function setAllReportSections(expanded: boolean) {
         <>
           {hasRecordsRequiringReviewOnly ? (
             <div style={reviewOnlyNoticeStyle}>
-              No emissions calculated because records require review. Review the
-              calculation issues and records requiring review below.
+              No emissions calculated because records need attention. Review the
+              calculation issues and records needing attention below.
             </div>
           ) : null}
 
@@ -820,7 +826,7 @@ function WorkflowAuditTrail({
   return (
     <CollapsibleSection
       id="workflow-audit-trail"
-      title="Audit Trail"
+      title="Audit trail"
       summary={`Workflow history for this workspace.${latestEvent ? ` Latest event: ${formatEventLabel(latestEvent)} · ${formatEventTime(latestEvent.createdAt)}` : ''}`}
       expanded={isOpen}
       onToggle={onToggle}

@@ -79,19 +79,21 @@ export function buildExecutiveSummaryPdf(canonicalData: CanonicalReportData): js
     body: [
       ['Estimated Emissions', executiveSummary.estimatedEmissions],
       ['Scope 1', formatEmissionsWithUnit(pdfScopeSummary['Scope 1'])],
-      ['Scope 2', formatEmissionsWithUnit(pdfScopeSummary['Scope 2'])],
+      [outputFacts.scope2Accounting.scopeLabel, formatEmissionsWithUnit(pdfScopeSummary['Scope 2'])],
+      ['Scope 2 accounting method', outputFacts.scope2Accounting.accountingMethodLabel],
+      ['Market-based Scope 2', outputFacts.scope2Accounting.marketBasedDisclosure],
       ['Scope 3', formatEmissionsWithUnit(pdfScopeSummary['Scope 3'])],
-      ['Imported Activity Records', reportCountSummary.totalRecordsFound],
+      ['Imported Activity Records', canonicalData.inventory.importedRecordCount],
       ['Records Included in GHG Total', reportCountSummary.processedRecords],
       [
         'Calculation Coverage',
         `${calculationCoverage} (${coverageCounts.calculatedRecords} of ${coverageCounts.eligibleEmissionBearingRecords} eligible emissions records calculated)`,
       ],
       ['Tracked Metrics', primarySkippedReasons.trackedOnly],
-      [pdfSourceReviewSummary.availability === 'STRUCTURED_REVIEW_AVAILABLE' ? 'Structured Source Review' : 'Source Review', formatExecutiveSourceReviewStatus(pdfSourceReviewSummary)],
+      [pdfSourceReviewSummary.availability === 'STRUCTURED_REVIEW_AVAILABLE' ? 'Structured Source Data Status' : 'Source Data Status', formatExecutiveSourceReviewStatus(pdfSourceReviewSummary)],
       [
-        'Factor Review',
-        `${factorReviewCount} of ${conversionFactorsUsed.length} unique emission ${conversionFactorsUsed.length === 1 ? 'factor' : 'factors'} require review before formal reporting.`,
+        'Factor Validation',
+        `${factorReviewCount} of ${conversionFactorsUsed.length} unique emission ${conversionFactorsUsed.length === 1 ? 'factor' : 'factors'} need attention before formal reporting.`,
       ],
       ['Boundary', formatReadinessStatus(getReadinessItemStatus(reportingReadinessAssessment, 'boundary'))],
       ['Reviewer', documentControl.reviewStatus],
@@ -161,7 +163,7 @@ export function buildExecutiveSummaryPdf(canonicalData: CanonicalReportData): js
     nextY,
     estimatePdfTableSectionHeight(Math.max(1, keyPriorities.length), 6.6),
   );
-  drawPdfSectionTitle(doc, 'Key Review Priorities', nextY);
+  drawPdfSectionTitle(doc, 'Key Attention Priorities', nextY);
   autoTablePdf(doc, {
     startY: nextY + EXECUTIVE_SECTION_TITLE_TO_TABLE_MM,
     head: [['Priority', 'Action']],

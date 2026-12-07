@@ -1,7 +1,8 @@
 import {
   buildFactorUnitMismatchMessage,
-  findBestConversionFactorMatch,
-  getCompatibleFactorUnitLabels,
+  findBestConversionFactorMatch as findBestConversionFactorMatchRaw,
+  getCompatibleFactorUnitLabels as getCompatibleFactorUnitLabelsRaw,
+  type MatchableConversionFactor,
   normalizeActivityType,
   normalizeJurisdictionRegion,
   resolveActivityYear,
@@ -13,6 +14,38 @@ import {
   pilotUnsupportedElectricityProvinces,
 } from '../test/pilotEmissionsFixture';
 
+const approvedGovernance = {
+  applicability: 'CORPORATE_INVENTORY' as const,
+  emissionBasis: 'DIRECT_CO2E' as const,
+  verified: true,
+  verificationStatus: 'VERIFIED',
+};
+
+// Most specimens in this matching-focused suite predate structured governance.
+// Give only metadata-free specimens explicit approval; governance test cases
+// that provide any of these fields retain their exact fail-closed semantics.
+function withApprovedTestGovernance(factor: MatchableConversionFactor): MatchableConversionFactor {
+  const hasGovernance = ['applicability', 'emissionBasis', 'verified', 'verificationStatus']
+    .some(key => Object.prototype.hasOwnProperty.call(factor, key));
+  const currentActiveVersion = factor.currentActiveVersion
+    ? withApprovedTestGovernance(factor.currentActiveVersion as MatchableConversionFactor)
+    : factor.currentActiveVersion;
+  const version = factor.version
+    ? withApprovedTestGovernance(factor.version as MatchableConversionFactor)
+    : factor.version;
+  return { ...(hasGovernance ? {} : approvedGovernance), ...factor, currentActiveVersion, version };
+}
+
+const governInput = <T extends { factors: MatchableConversionFactor[] }>(input: T): T => ({
+  ...input,
+  factors: input.factors.map(withApprovedTestGovernance),
+});
+
+const findBestConversionFactorMatch = (input: Parameters<typeof findBestConversionFactorMatchRaw>[0]) =>
+  findBestConversionFactorMatchRaw(governInput(input));
+const getCompatibleFactorUnitLabels = (input: Parameters<typeof getCompatibleFactorUnitLabelsRaw>[0]) =>
+  getCompatibleFactorUnitLabelsRaw(governInput(input));
+
 const systemDiesel = {
   id: 'system-diesel',
   organizationId: null,
@@ -20,6 +53,7 @@ const systemDiesel = {
   type: 'EMISSION',
   activityType: 'DIESEL',
   unit: 'L',
+  resultUnit: 'kgCO2e',
   factorValue: 2.68,
   isSystemDefault: true,
   isDefault: true,
@@ -168,7 +202,7 @@ describe('findBestConversionFactorMatch', () => {
           inputUnit: 'm3',
           factorValue: 1.89,
           resultUnit: 'kgCO2e',
-          status: 'DRAFT',
+          status: 'VERIFIED',
           isSystemDefault: true,
           isDefault: true,
         },
@@ -535,7 +569,7 @@ describe('findBestConversionFactorMatch', () => {
     expect(match?.selectionExplanation).not.toContain('m3');
   });
 
-  it('matches Alberta Natural Gas GJ records to the ECCC Canada-generic direct factor without conversion', () => {
+  it('rejects the Table A8 reference and uses only an approved provenance-backed conversion', () => {
     const match = findBestConversionFactorMatch({
       activityType: 'NATURAL_GAS',
       inputUnit: 'GJ',
@@ -599,17 +633,16 @@ describe('findBestConversionFactorMatch', () => {
       ],
     });
 
-    expect(match?.factor.id).toBe('eccc-natural-gas-canada-generic-gj-2025');
-    expect(match?.factor.factorValue).toBe(49.44);
-    expect(match?.isConversionAssisted).toBe(false);
-    expect(match?.conversion).toBeUndefined();
-    expect(match?.selectionReason).toBe('GENERIC_JURISDICTION_FALLBACK');
-    expect(match?.selectionExplanation).toContain('Activity jurisdiction is Alberta, Canada.');
-    expect(match?.selectionExplanation).toContain('No Alberta-specific direct GJ factor was available');
-    expect(match?.selectionExplanation).toContain('2025 Canada-generic factor was selected.');
-    expect(match?.selectionExplanation).not.toContain('Jurisdiction matched Canada, Canada');
-    expect(match?.reviewRecommended).toBe(true);
-    expect(Number(match?.factor.factorValue) * 3).toBe(148.32);
+    expect(match?.factor.id).toBe('natural-gas-m3-ab-2025');
+    expect(match?.factor.factorValue).toBe(1.89);
+    expect(match?.isConversionAssisted).toBe(true);
+    expect(match?.conversion).toMatchObject({
+      conversionValue: 25,
+      convertedQuantity: 75,
+      fromUnit: 'GJ',
+      toUnit: 'm3',
+      sourceAuthority: 'Test authority',
+    });
   });
 
   it.each([
@@ -648,7 +681,7 @@ describe('findBestConversionFactorMatch', () => {
       organizationId: 'org-1',
       factors: [
         {
-          id: 'factor-electricity-ab',
+          id: 'test-approved-electricity-ab',
           organizationId: null,
           name: 'Electricity - Alberta - 2025',
           type: 'EMISSION',
@@ -659,19 +692,21 @@ describe('findBestConversionFactorMatch', () => {
           jurisdictionRegion: 'Alberta',
           sourceYear: 2025,
           verified: true,
+          applicability: 'CORPORATE_INVENTORY',
+          emissionBasis: 'DIRECT_CO2E',
           isSystemDefault: true,
           isDefault: true,
         },
       ],
     });
 
-    expect(match?.factor.id).toBe('factor-electricity-ab');
+    expect(match?.factor.id).toBe('test-approved-electricity-ab');
     expect(match?.selectionExplanation).toContain('Jurisdiction matched Alberta, Canada.');
     expect(match?.selectionExplanation).not.toContain('Alberta, Alberta');
     expect(match?.selectionExplanation).not.toContain('Canada, Canada');
   });
 
-  it('uses the latest available prior-year electricity factor when exact year is unavailable', () => {
+  it('skips an unverified newer prior-year electricity factor', () => {
     const match = findBestConversionFactorMatch({
       activityType: 'Electricity',
       inputUnit: 'KWH',
@@ -714,8 +749,8 @@ describe('findBestConversionFactorMatch', () => {
       ],
     });
 
-    expect(match?.factor.id).toBe('factor-electricity-ab-2025');
-    expect(match?.factorYear).toBe(2025);
+    expect(match?.factor.id).toBe('factor-electricity-ab-2024');
+    expect(match?.factorYear).toBe(2024);
     expect(match?.usedPriorYearFallback).toBe(true);
   });
 
@@ -814,7 +849,7 @@ describe('findBestConversionFactorMatch', () => {
   it.each([
     [2025, false],
     [2026, true],
-  ])('matches the exact Manual Entry Alberta diagnostic factor for record year %s', (recordYear, usedFallback) => {
+  ])('rejects the demo Manual Entry Alberta diagnostic factor for record year %s without authorization', (recordYear) => {
     const match = findBestConversionFactorMatch({
       activityType: 'ELECTRICITY',
       inputUnit: 'kWh',
@@ -838,12 +873,11 @@ describe('findBestConversionFactorMatch', () => {
       ],
     });
 
-    expect(match?.factor.id).toBe('cmr75gv6l0007gdjbs0bz4d3j');
-    expect(match?.factorYear).toBe(2025);
-    expect(match?.usedPriorYearFallback).toBe(usedFallback);
+    // The historical placeholder option cannot authorize demo calculation.
+    expect(match).toBeUndefined();
   });
 
-  it('does not treat placeholder wording in confidence as factor eligibility', () => {
+  it('rejects placeholder confidence without demo authorization', () => {
     const match = findBestConversionFactorMatch({
       activityType: 'ELECTRICITY',
       inputUnit: 'kWh',
@@ -868,8 +902,7 @@ describe('findBestConversionFactorMatch', () => {
       ],
     });
 
-    expect(match?.factor.id).toBe('electricity-ab-low-placeholder-label');
-    expect(match?.selectionReason).toBe('PILOT_DEFAULT_FALLBACK');
+    expect(match).toBeUndefined();
   });
 
   it('keeps province-required electricity placeholders ineligible for matching', () => {
@@ -901,7 +934,7 @@ describe('findBestConversionFactorMatch', () => {
   it.each([
     ['British Columbia', 'bc-factor', 0.02],
     ['Ontario', 'on-factor', 0.12],
-  ])('matches the Manual Entry %s diagnostic-style factor', (province, id, factorValue) => {
+  ])('rejects the demo Manual Entry %s diagnostic-style factor without authorization', (province, id, factorValue) => {
     const match = findBestConversionFactorMatch({
       activityType: 'ELECTRICITY',
       inputUnit: 'kWh',
@@ -925,9 +958,7 @@ describe('findBestConversionFactorMatch', () => {
       ],
     });
 
-    expect(match?.factor.id).toBe(id);
-    expect(match?.factorYear).toBe(2025);
-    expect(match?.usedPriorYearFallback).toBe(true);
+    expect(match).toBeUndefined();
   });
 
   it('marks a future-year electricity factor as proxy when no exact or prior factor exists', () => {
@@ -1017,8 +1048,8 @@ describe('findBestConversionFactorMatch', () => {
     expect(match).toBeUndefined();
   });
 
-  it.each(pilotFactorCoverage)(
-    'matches current pilot electricity factor coverage for %s',
+  it.each(pilotFactorCoverage.filter(province => province !== 'Alberta'))(
+    'blocks incomplete pilot electricity governance for %s',
     (province) => {
       const match = findBestConversionFactorMatch({
         activityType: 'ELECTRICITY',
@@ -1027,15 +1058,30 @@ describe('findBestConversionFactorMatch', () => {
         jurisdictionRegion: province,
         recordYear: 2026,
         organizationId: 'org-1',
+        allowDemoFactorsForCalculations: true,
         factors: pilotConversionFactors,
       });
 
-      expect(match?.factor.name).toContain(`Electricity - ${province}`);
-      expect(match?.sourceLabel).toBe('System Default Factor');
+      expect(match).toBeUndefined();
     },
   );
 
-  it('keeps ECCC reference electricity factors versioned separately and prefers them over pilot defaults when equally applicable', () => {
+  it('fails closed for unsupported Alberta pilot electricity even with demo authorization', () => {
+    const match = findBestConversionFactorMatch({
+      activityType: 'ELECTRICITY',
+      inputUnit: 'kWh',
+      jurisdictionCountry: 'Canada',
+      jurisdictionRegion: 'Alberta',
+      recordYear: 2026,
+      organizationId: 'org-1',
+      allowDemoFactorsForCalculations: true,
+      factors: pilotConversionFactors,
+    });
+
+    expect(match).toBeUndefined();
+  });
+
+  it('keeps ECCC references versioned separately but excludes them from corporate matching', () => {
     expect(ecccReferenceElectricityFactors).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -1043,9 +1089,11 @@ describe('findBestConversionFactorMatch', () => {
           factorValue: 0.49,
           factorSet: 'ECCC_REFERENCE_2025',
           sourceName: 'ECCC electricity consumption intensity reference',
-          effectiveYear: 2025,
           confidence: 'HIGH',
-          factorStatus: 'ACTIVE',
+          factorStatus: 'REFERENCE_ONLY',
+          sourceYear: 2026,
+          effectiveYear: 2025,
+          applicability: 'REFERENCE_ONLY',
         }),
         expect.objectContaining({
           id: 'eccc-electricity-ab-2026',
@@ -1063,17 +1111,14 @@ describe('findBestConversionFactorMatch', () => {
       jurisdictionRegion: 'Alberta',
       recordYear: 2026,
       organizationId: 'org-1',
+      allowDemoFactorsForCalculations: true,
       factors: pilotConversionFactors,
     });
 
-    expect(match?.factor.id).toBe('eccc-electricity-ab-2026');
-    expect(match?.factor.factorValue).toBe(0.438);
-    expect(match?.factor.factorSet).toBe('ECCC_REFERENCE_2026');
-    expect(match?.selectionReason).toBe('EXACT_MATCH');
-    expect(match?.selectionExplanation).toContain('Factor year matched activity year 2026');
+    expect(match).toBeUndefined();
   });
 
-  it('marks prior-year and pilot default fallback selection metadata', () => {
+  it('rejects pilot default fallback without demo authorization', () => {
     const match = findBestConversionFactorMatch({
       activityType: 'GROUND_TRANSPORT',
       inputUnit: 'km',
@@ -1083,12 +1128,7 @@ describe('findBestConversionFactorMatch', () => {
       factors: pilotConversionFactors,
     });
 
-    expect(match?.factor.id).toBe('pilot-ground-transport-canada-2025');
-    expect(match?.usedPriorYearFallback).toBe(true);
-    expect(match?.usedGenericJurisdictionFallback).toBe(true);
-    expect(match?.usedPilotDefaultFallback).toBe(true);
-    expect(match?.selectionReason).toBe('PILOT_DEFAULT_FALLBACK');
-    expect(match?.selectionExplanation).toContain('CarbonLite pilot/default factor');
+    expect(match).toBeUndefined();
   });
 
   it('uses the exact activity year factor when 2025 and 2026 factors are available', () => {
@@ -1122,13 +1162,10 @@ describe('findBestConversionFactorMatch', () => {
     });
 
     expect(activityYear2025).toMatchObject({ year: 2025, source: 'servicePeriodEndDate' });
-    expect(match2025?.factor.id).toBe('eccc-electricity-ab-2025');
-    expect(match2025?.factor.factorValue).toBe(0.49);
-    expect(match2025?.exactYearMatch).toBe(true);
-    expect(match2025?.usedProxyFactor).toBe(false);
-    expect(match2026?.factor.id).toBe('eccc-electricity-ab-2026');
-    expect(match2026?.factor.factorValue).toBe(0.438);
-    expect(match2026?.exactYearMatch).toBe(true);
+    expect(match2025).toBeUndefined();
+    expect(match2026).toBeUndefined();
+    expect(ecccReferenceElectricityFactors.find((factor) => factor.id === 'eccc-electricity-ab-2025')?.factorValue).toBe(0.49);
+    expect(ecccReferenceElectricityFactors.find((factor) => factor.id === 'eccc-electricity-ab-2026')?.factorValue).toBe(0.438);
   });
 
   it('does not use upload date for activity-year matching', () => {
@@ -1168,11 +1205,7 @@ describe('findBestConversionFactorMatch', () => {
       factors: ecccReferenceElectricityFactors,
     });
 
-    expect(match?.factor.id).toBe('eccc-electricity-ab-2025');
-    expect(match?.exactYearMatch).toBe(false);
-    expect(match?.usedProxyFactor).toBe(true);
-    expect(match?.reviewRecommended).toBe(true);
-    expect(match?.proxyReason).toContain('No exact 2024 factor was available');
+    expect(match).toBeUndefined();
   });
 
   it.each(pilotUnsupportedElectricityProvinces)(
@@ -1192,7 +1225,7 @@ describe('findBestConversionFactorMatch', () => {
     },
   );
 
-  it('matches pilot Ground Transport km records as Scope 3 without province', () => {
+  it('rejects pilot Ground Transport km records without demo authorization', () => {
     const match = findBestConversionFactorMatch({
       activityType: 'Ground Transport',
       inputUnit: 'KM',
@@ -1203,11 +1236,7 @@ describe('findBestConversionFactorMatch', () => {
       factors: pilotConversionFactors,
     });
 
-    expect(match?.factor.name).toBe('Ground Transport - Canada - 2025');
-    expect(match?.factor.factorValue).toBe(0.2);
-    expect(match?.factor.defaultScope).toBe('SCOPE_3');
-    expect(match?.sourceLabel).toBe('System Default Factor');
-    expect(match?.usedPriorYearFallback).toBe(true);
+    expect(match).toBeUndefined();
   });
 
   it('matches a Canada - National Ground Transport factor when the record has no province', () => {
@@ -1320,5 +1349,24 @@ describe('normalizeJurisdictionRegion', () => {
     [null, null],
   ])('normalizes %s to %s', (input, expected) => {
     expect(normalizeJurisdictionRegion(input)).toBe(expected);
+  });
+});
+
+
+describe('field-mapped fuel unit and jurisdiction normalization', () => {
+  it.each(['L', 'l', 'liter', 'liters', 'litre', 'litres'])('retains the existing Canada-generic gasoline match for BC / %s', inputUnit => {
+    const match = findBestConversionFactorMatch({
+      activityType: 'Gasoline', inputUnit, jurisdictionCountry: 'Canada', jurisdictionRegion: 'British Columbia',
+      recordYear: 2026, quantity: 350,
+      factors: [{ id: 'existing-gasoline', name: 'Gasoline combustion', type: 'EMISSION', activityType: 'GASOLINE',
+        country: 'Canada', jurisdiction: 'Canada (Generic)', unit: 'liters', factorValue: 2.31, resultUnit: 'kgCO2e',
+        sourceYear: 2025, isSystemDefault: true, isDefault: true }],
+    });
+    expect(normalizeActivityType('Gasoline')).toBe('GASOLINE');
+    expect(normalizeJurisdictionRegion('BC')).toBe(normalizeJurisdictionRegion('British Columbia'));
+    expect(match?.factor.id).toBe('existing-gasoline');
+    expect(match?.selectionReason).toBe('GENERIC_JURISDICTION_FALLBACK');
+    expect(match?.usedPriorYearFallback).toBe(true);
+    expect(Number(match?.factor.factorValue) * 350).toBe(808.5);
   });
 });

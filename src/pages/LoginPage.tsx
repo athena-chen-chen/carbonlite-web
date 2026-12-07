@@ -7,6 +7,7 @@ import { isPilotReviewer } from '../utils/permissions';
 import { getUserFriendlyErrorMessage } from '../utils/userFriendlyErrors';
 import { useSlowLoading } from '../hooks/useSlowLoading';
 import { startDevTiming } from '../utils/performanceDiagnostics';
+import { SYNTHETIC_ONLY_PILOT_NOTICE } from '../constants/syntheticOnlyPilot';
 
 export function LoginPage() {
   const { isAuthenticated, login, user } = useAuth();
@@ -48,8 +49,15 @@ export function LoginPage() {
   }
 
   return (
-    <AuthPageShell title="Log in to CarbonLite" subtitle="Access uploads, records, factors, metrics, and reports.">
+    <AuthPageShell
+      title="Log in to CarbonLite"
+      subtitle="Securely access your emissions data, calculations, and reports."
+    >
       <form onSubmit={handleSubmit} style={formStyle}>
+        <div role="note" style={pilotNoticeStyle}>
+          <strong>Synthetic data only.</strong> {SYNTHETIC_ONLY_PILOT_NOTICE}
+        </div>
+
         <label style={labelStyle}>
           Email
           <input
@@ -98,13 +106,13 @@ export function LoginPage() {
         ) : null}
 
         <button type="submit" disabled={submitting} style={primaryButtonStyle(submitting)}>
-          {submitting ? 'Signing you in...' : 'Log In'}
+          {submitting ? 'Signing you in...' : 'Log in'}
         </button>
 
         <div style={authLinksStyle}>
           <Link to="/forgot-password">Forgot password?</Link>
           <span aria-hidden="true">·</span>
-          <Link to="/set-password">Set password from invite</Link>
+          <Link to="/set-password">Accept invitation / set password</Link>
         </div>
 
         {publicSignupEnabled ? (
@@ -112,17 +120,27 @@ export function LoginPage() {
             New to CarbonLite? <Link to="/register">Create an account</Link>
           </p>
         ) : (
-          <p style={inviteOnlyTextStyle}>
-            CarbonLite pilot access is currently invite-only.
-            <br />
-            <br />
-            If you are a pilot reviewer or would like to request access, please contact us at{' '}
-            <a href={`mailto:${contactEmail}`} style={contactLinkStyle}>
-              {contactEmail}
-            </a>
-            .
-          </p>
+          <div style={inviteOnlyTextStyle}>
+            <p style={compactParagraphStyle}>
+              CarbonLite Controlled Paid Pilot access is currently invite-only.
+            </p>
+            <p style={compactParagraphStyle}>
+              Need help or interested in joining the pilot?
+              <br />
+              Contact us at{' '}
+              <a href={`mailto:${contactEmail}`} style={contactLinkStyle}>
+                {contactEmail}
+              </a>
+              .
+            </p>
+          </div>
         )}
+
+        <nav aria-label="Legal" style={legalLinksStyle}>
+          <Link to="/privacy">Privacy</Link>
+          <span aria-hidden="true">·</span>
+          <Link to="/terms">Terms</Link>
+        </nav>
       </form>
     </AuthPageShell>
   );
@@ -219,6 +237,15 @@ const formStyle: React.CSSProperties = {
   gap: 14,
 };
 
+const pilotNoticeStyle: React.CSSProperties = {
+  padding: 12,
+  borderRadius: 10,
+  border: '1px solid #fbbf24',
+  background: '#fffbeb',
+  color: '#78350f',
+  lineHeight: 1.5,
+};
+
 const labelStyle: React.CSSProperties = {
   display: 'grid',
   gap: 6,
@@ -307,7 +334,13 @@ const footerTextStyle: React.CSSProperties = {
 
 const inviteOnlyTextStyle: React.CSSProperties = {
   ...footerTextStyle,
+  display: 'grid',
+  gap: 6,
   lineHeight: 1.5,
+};
+
+const compactParagraphStyle: React.CSSProperties = {
+  margin: 0,
 };
 
 const authLinksStyle: React.CSSProperties = {
@@ -323,4 +356,10 @@ const authLinksStyle: React.CSSProperties = {
 const contactLinkStyle: React.CSSProperties = {
   color: '#047857',
   fontWeight: 800,
+};
+
+const legalLinksStyle: React.CSSProperties = {
+  ...authLinksStyle,
+  marginTop: 2,
+  fontSize: 13,
 };

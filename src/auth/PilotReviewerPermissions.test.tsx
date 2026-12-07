@@ -173,13 +173,14 @@ describe('Pilot Reviewer permission regressions', () => {
         name: 'Reviewer Two',
         email: 'reviewer2@example.com',
         workspaceName: 'CarbonLite Sample Workspace',
+        invitationPurpose: 'DEMO',
       }),
     ).toThrow(PERMISSION_ERROR);
     expect(() => deactivatePilotReviewer('reviewer2@example.com')).toThrow(PERMISSION_ERROR);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('allows pilot reviewer login and read-only data, factor, calculation review, report-data, and feedback paths', async () => {
+  it('allows pilot reviewer login and read-only data, factor, calculation results, report-data, and feedback paths', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input);
 

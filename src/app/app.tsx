@@ -1,7 +1,7 @@
 
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { ActivityDataPage } from '../pages/ActivityDataPage';
-import { ConversionFactorsPage } from '../pages/ConversionFactorsPage';
+import { FactorsExperiencePage } from '../pages/FactorsExperiencePage';
 import { MetricsSummaryPage } from '../pages/MetricsSummaryPage';
 import { UploadPage } from '../pages/UploadPage';
 import { AppNav } from '../components/AppNav';
@@ -14,6 +14,7 @@ import NotFound from '../pages/NotFound';
 import { LoginPage } from '../pages/LoginPage';
 import { RegisterPage } from '../pages/RegisterPage';
 import PilotPage from '../pages/PilotPage';
+import CalculatorPage from '../pages/CalculatorPage';
 import { ProtectedRoute } from '../auth/ProtectedRoute';
 import { FeedbackManagementPage } from '../pages/FeedbackManagementPage';
 import { AuditLogPage } from '../pages/AuditLogPage';
@@ -24,6 +25,7 @@ import { AdminRoute } from '../auth/AdminRoute';
 import { PilotReviewInstructionsRoute } from '../auth/PilotReviewInstructionsRoute';
 import { AnalyticsRouteTracker } from '../components/AnalyticsRouteTracker';
 import { GA4RouteTracker } from '../components/GA4RouteTracker';
+import { RouteMetadataManager } from '../seo/RouteMetadataManager';
 import PrivacyPolicyPage from '../pages/PrivacyPolicyPage';
 import TermsOfUsePage from '../pages/TermsOfUsePage';
 import AboutPage from '../pages/AboutPage';
@@ -58,9 +60,11 @@ export default function App() {
       <SentryRouteContext />
       <AnalyticsRouteTracker />
       <GA4RouteTracker />
+      <RouteMetadataManager />
       <Routes>
         <Route path="/" element={<CarbonLiteLandingPage />} />
         <Route path="/pilot" element={<PilotPage />} />
+        <Route path="/calculator" element={<CalculatorPage />} />
         <Route path="/login" element={<LoginPage />} />
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
         <Route path="/set-password" element={<SetPasswordPage />} />
@@ -120,7 +124,7 @@ export default function App() {
           element={
             <ProtectedRoute>
               <AppShell>
-                <ConversionFactorsPage />
+                <FactorsExperiencePage />
               </AppShell>
             </ProtectedRoute>
           }

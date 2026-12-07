@@ -11,7 +11,7 @@ import {
   type ReactNode,
 } from 'react';
 import { getAppEnv } from '../config/api';
-import { getUserFriendlyErrorMessage } from '../utils/userFriendlyErrors';
+import { getUserFriendlyErrorMessage, sanitizeErrorMessage } from '../utils/userFriendlyErrors';
 
 type DialogVariant = 'default' | 'danger';
 
@@ -19,6 +19,7 @@ type ErrorDialogOptions = {
   title?: string;
   message: string;
   technicalDetails?: string;
+  actions?: ReadonlyArray<{ label: string; onSelect: () => void }>;
 };
 
 type ConfirmDialogOptions = {
@@ -33,7 +34,7 @@ type DialogState =
   | ({
       kind: 'error';
     } & Required<Pick<ErrorDialogOptions, 'title' | 'message'>> &
-      Pick<ErrorDialogOptions, 'technicalDetails'>)
+      Pick<ErrorDialogOptions, 'technicalDetails' | 'actions'>)
   | ({
       kind: 'confirm';
       resolve: (confirmed: boolean) => void;
@@ -68,7 +69,9 @@ export function AppDialogProvider({ children }: { children: ReactNode }) {
         ? { title: 'Something went wrong', message: getUserFriendlyErrorMessage(options) }
         : {
             title: options.title || 'Something went wrong',
-            message: getUserFriendlyErrorMessage(options.message),
+            message: (options.actions && sanitizeErrorMessage(options.message))
+              || getUserFriendlyErrorMessage(options.message),
+            actions: options.actions,
             technicalDetails:
               getAppEnv() === 'local' ? options.technicalDetails : undefined,
           };
@@ -164,6 +167,14 @@ export function AppDialogProvider({ children }: { children: ReactNode }) {
               </details>
             ) : null}
             <div style={actionRowStyle}>
+              {dialog.kind === 'error' && dialog.actions?.map((action) => (
+                <button key={action.label} type="button" style={secondaryButtonStyle} onClick={() => {
+                  closeDialog();
+                  action.onSelect();
+                }}>
+                  {action.label}
+                </button>
+              ))}
               {dialog.kind === 'confirm' ? (
                 <button type="button" style={secondaryButtonStyle} onClick={() => closeDialog(false)}>
                   {dialog.cancelLabel}
@@ -208,7 +219,7 @@ function getFocusableElements(container: HTMLElement | null) {
 const overlayStyle: CSSProperties = {
   position: 'fixed',
   inset: 0,
-  zIndex: 1000,
+  zIndex: 2100,
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'center',
@@ -266,6 +277,7 @@ const technicalDetailsStyle: CSSProperties = {
 
 const actionRowStyle: CSSProperties = {
   display: 'flex',
+  flexWrap: 'wrap',
   justifyContent: 'flex-end',
   gap: 10,
   marginTop: 22,

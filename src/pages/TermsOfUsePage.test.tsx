@@ -1,10 +1,12 @@
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import TermsOfUsePage from './TermsOfUsePage';
+import { RouteMetadataManager } from '../seo/RouteMetadataManager';
 
 function renderTermsPage() {
   return render(
     <MemoryRouter initialEntries={['/terms']}>
+      <RouteMetadataManager />
       <Routes>
         <Route path="/terms" element={<TermsOfUsePage />} />
       </Routes>
@@ -35,7 +37,7 @@ describe('TermsOfUsePage', () => {
     ).toBe('Terms of Use for CarbonLite emissions data readiness software.');
     expect(
       document.querySelector<HTMLLinkElement>('link[rel="canonical"]')?.href,
-    ).toBe('https://carbonliteapp.ca/terms');
+    ).toBe('https://www.carbonliteapp.ca/terms');
 
     unmount();
   });

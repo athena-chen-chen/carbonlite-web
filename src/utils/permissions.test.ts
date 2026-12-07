@@ -6,6 +6,7 @@ import {
   canManageCompanyFactors,
   canImportData,
   canManageUsers,
+  canResetDemoData,
   canResetWorkspaceData,
   canViewAdmin,
   canViewCalculationReview,
@@ -16,6 +17,7 @@ import {
   isAdmin,
   isAdminOrOwner,
   isPilotReviewer,
+  isPlatformAdmin,
   isReadOnlyUser,
 } from './permissions';
 import type { AuthUser } from '../services/auth';
@@ -89,11 +91,55 @@ describe('shared permission helpers', () => {
       expect(canDeleteActivityRecords(account)).toBe(true);
       expect(canResetWorkspaceData(account)).toBe(true);
       expect(canManageUsers(account)).toBe(true);
-      expect(canViewAdmin(account)).toBe(true);
+      expect(canViewAdmin(account)).toBe(false);
     });
 
     expect(isAdmin(user('ADMIN'))).toBe(true);
     expect(isAdmin(user('OWNER'))).toBe(false);
+  });
+
+  it('separates platform authority from organization administration and fails closed', () => {
+    const organizationAdmin = user('ADMIN', { accountType: 'CUSTOMER', platformRole: 'USER' });
+    const platformAdmin = user('ADMIN', { accountType: 'INTERNAL_TEST', platformRole: 'ADMIN' });
+
+    expect(isAdmin(organizationAdmin)).toBe(true);
+    expect(isPlatformAdmin(organizationAdmin)).toBe(false);
+    expect(canViewAdmin(organizationAdmin)).toBe(false);
+    expect(isPlatformAdmin(user('ADMIN', { platformRole: undefined }))).toBe(false);
+    expect(isPlatformAdmin(platformAdmin)).toBe(true);
+    expect(canViewAdmin(platformAdmin)).toBe(true);
+  });
+
+
+  it('keeps platform authority independent from workspace roles and reviewer flags', () => {
+    expect(isPlatformAdmin(user('VIEWER', { platformRole: 'ADMIN', accountType: 'CUSTOMER' }))).toBe(true);
+    expect(canViewAdmin(user('VIEWER', { platformRole: 'ADMIN', accountType: 'CUSTOMER' }))).toBe(true);
+    for (const role of ['ADMIN', 'OWNER'] as const) {
+      for (const platformRole of [undefined, null, 'USER', 'UNKNOWN']) {
+        expect(isPlatformAdmin(user(role, { platformRole, accountType: 'CUSTOMER' }))).toBe(false);
+        expect(canViewAdmin(user(role, { platformRole, accountType: 'CUSTOMER' }))).toBe(false);
+      }
+    }
+    expect(isPlatformAdmin(user('ADMIN', { platformRole: 'ADMIN', accountType: 'PILOT_REVIEWER' }))).toBe(false);
+    expect(canViewAdmin(user('ADMIN', { platformRole: 'ADMIN', accountType: 'PILOT_REVIEWER' }))).toBe(false);
+  });
+
+  it('shows demo reset only for explicitly eligible synthetic workspaces', () => {
+    expect(canResetDemoData(user('ADMIN', {
+      accountType: 'INTERNAL_TEST',
+      allowDemoFactorsForCalculations: true,
+    }))).toBe(true);
+    expect(canResetDemoData(user('ADMIN', {
+      accountType: 'CUSTOMER',
+      allowDemoFactorsForCalculations: true,
+    }))).toBe(false);
+    expect(canResetDemoData(user('ADMIN', {
+      accountType: 'INTERNAL_TEST',
+      allowDemoFactorsForCalculations: false,
+    }))).toBe(false);
+    expect(canResetDemoData(user('ADMIN', {
+      accountType: 'INTERNAL_TEST',
+    }))).toBe(false);
   });
 
   it('allows internal test admins and owners to manage company factors', () => {

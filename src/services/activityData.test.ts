@@ -295,7 +295,7 @@ describe('createActivityData', () => {
       matchedFactorUnit: 'kgCO2e/kWh',
       matchedFactorVersion: 'v1.0',
       matchedFactorSourceAuthority: 'CarbonLite',
-      matchedFactorSourceDocument: 'CarbonLite MVP Default Factors v1.0',
+      matchedFactorSourceDocument: 'CarbonLite Default Factor Library v1.0',
       matchedFactorVerificationStatus: 'INTERNAL_REVIEW_REQUIRED',
       matchedFactorConfidenceLevel: 'LOW',
       matchedFactorAssumptions: 'Pilot default electricity factor.',
@@ -328,7 +328,7 @@ describe('createActivityData', () => {
         matchedFactorUnit: 'kgCO2e/kWh',
         matchedFactorVersion: 'v1.0',
         matchedFactorSourceAuthority: 'CarbonLite',
-        matchedFactorSourceDocument: 'CarbonLite MVP Default Factors v1.0',
+        matchedFactorSourceDocument: 'CarbonLite Default Factor Library v1.0',
         matchedFactorVerificationStatus: 'INTERNAL_REVIEW_REQUIRED',
         matchedFactorConfidenceLevel: 'LOW',
         matchedFactorAssumptions: 'Pilot default electricity factor.',
@@ -355,7 +355,7 @@ describe('createActivityData', () => {
       matchedFactorUnit: 'kgCO2e/kWh',
       matchedFactorVersion: 'v1.0',
       matchedFactorSourceAuthority: 'CarbonLite',
-      matchedFactorSourceDocument: 'CarbonLite MVP Default Factors v1.0',
+      matchedFactorSourceDocument: 'CarbonLite Default Factor Library v1.0',
       matchedFactorVerificationStatus: 'INTERNAL_REVIEW_REQUIRED',
       matchedFactorConfidenceLevel: 'LOW',
       matchedFactorAssumptions: 'Pilot default electricity factor.',
@@ -610,6 +610,22 @@ describe('getActivityDataList', () => {
       `${FALLBACK_API_BASE_URL}/activity-data?page=2&pageSize=100`,
       expect.any(Object),
     );
+  });
+
+  it('rejects a multi-page result if the authenticated workspace changes in flight', async () => {
+    setMemberUser('org-a');
+    const page = (id: string, organizationId: string) => new Response(
+      JSON.stringify({ items: [{ id, organizationId }], totalPages: 2 }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(page('activity-a', 'org-a'))
+      .mockImplementationOnce(async () => {
+        setMemberUser('org-b');
+        return page('activity-b', 'org-b');
+      });
+
+    await expect(getAllActivityData()).rejects.toThrow('Activity data workspace changed');
   });
 });
 
@@ -1017,7 +1033,13 @@ describe('resetDemoDataForCurrentCompany', () => {
   it('calls POST /admin/demo-data/reset with confirmation and Authorization header', async () => {
     localStorage.setItem(
       'currentUser',
-      JSON.stringify({ email: 'admin@example.com', role: 'ADMIN', organizationId: 'org-1' }),
+      JSON.stringify({
+        email: 'admin@example.com',
+        role: 'ADMIN',
+        organizationId: 'org-1',
+        accountType: 'INTERNAL_TEST',
+        allowDemoFactorsForCalculations: true,
+      }),
     );
     localStorage.setItem('accessToken', 'admin-token');
     const summary = {
@@ -1053,7 +1075,13 @@ describe('resetDemoDataForCurrentCompany', () => {
     vi.stubEnv('VITE_APP_ENV', 'production');
     localStorage.setItem(
       'currentUser',
-      JSON.stringify({ email: 'admin@example.com', role: 'ADMIN', organizationId: 'org-1' }),
+      JSON.stringify({
+        email: 'admin@example.com',
+        role: 'ADMIN',
+        organizationId: 'org-1',
+        accountType: 'INTERNAL_TEST',
+        allowDemoFactorsForCalculations: true,
+      }),
     );
     const fetchMock = vi.spyOn(globalThis, 'fetch');
 
@@ -1066,7 +1094,13 @@ describe('resetDemoDataForCurrentCompany', () => {
   it('shows role-friendly error when user is not admin or owner', async () => {
     localStorage.setItem(
       'currentUser',
-      JSON.stringify({ email: 'admin@example.com', role: 'ADMIN', organizationId: 'org-1' }),
+      JSON.stringify({
+        email: 'admin@example.com',
+        role: 'ADMIN',
+        organizationId: 'org-1',
+        accountType: 'INTERNAL_TEST',
+        allowDemoFactorsForCalculations: true,
+      }),
     );
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response('forbidden', { status: 403 }),
@@ -1075,5 +1109,24 @@ describe('resetDemoDataForCurrentCompany', () => {
     await expect(resetDemoDataForCurrentCompany()).rejects.toThrow(
       'Only admins and owners can reset demo data.',
     );
+  });
+
+  it('blocks real customer organization admins before calling the reset endpoint', async () => {
+    localStorage.setItem(
+      'currentUser',
+      JSON.stringify({
+        email: 'customer-admin@example.com',
+        role: 'ADMIN',
+        organizationId: 'customer-org',
+        accountType: 'CUSTOMER',
+        allowDemoFactorsForCalculations: false,
+      }),
+    );
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
+
+    await expect(resetDemoDataForCurrentCompany()).rejects.toThrow(
+      'You do not have permission to perform this action.',
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

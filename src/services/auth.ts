@@ -29,6 +29,7 @@ export {
   isAdminOrOwner,
   isAdminOrOwnerUser,
   isAdminUser,
+  isPlatformAdmin,
   isInternalTestAccount,
   isPilotReviewer,
   isReadOnlyUser,
@@ -46,9 +47,11 @@ const DEACTIVATED_ACCOUNT_MESSAGE =
   'This account has been deactivated. Please contact hello@carbonliteapp.ca.';
 
 export type AuthUser = {
+  allowDemoFactorsForCalculations?: boolean;
   id?: string;
   email: string;
   role?: 'OWNER' | 'ADMIN' | 'EDITOR' | 'MEMBER' | 'VIEWER' | 'REVIEWER' | 'USER';
+  platformRole?: 'ADMIN' | 'USER' | string | null;
   membershipRole?: 'OWNER' | 'ADMIN' | 'EDITOR' | 'VIEWER' | string | null;
   accountType?: 'INTERNAL_TEST' | 'PILOT_REVIEWER' | 'CUSTOMER' | string | null;
   account_type?: 'INTERNAL_TEST' | 'PILOT_REVIEWER' | 'CUSTOMER' | string | null;

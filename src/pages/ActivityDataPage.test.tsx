@@ -40,6 +40,7 @@ describe('ActivityDataPage delete flows', () => {
   const records = [
     {
       id: 'activity-1',
+      organizationId: 'org-1',
       activityType: 'DIESEL',
       recordDate: '2026-05-14',
       quantity: 100,
@@ -49,6 +50,7 @@ describe('ActivityDataPage delete flows', () => {
     },
     {
       id: 'activity-2',
+      organizationId: 'org-1',
       activityType: 'ELECTRICITY',
       recordDate: '2026-05-15',
       quantity: 200,
@@ -105,7 +107,11 @@ describe('ActivityDataPage delete flows', () => {
         unit: 'liters',
         factorValue: 2.68,
         resultUnit: 'kgCO2e/liter',
-        sourceAuthority: 'CarbonLite',
+        sourceAuthority: 'Environment and Climate Change Canada',
+        verified: true,
+        verificationStatus: 'VERIFIED',
+        applicability: 'CORPORATE_INVENTORY',
+        emissionBasis: 'DIRECT_CO2E',
         sourceYear: 2025,
         jurisdictionCountry: 'Canada',
         jurisdictionRegion: 'Canada',
@@ -124,7 +130,11 @@ describe('ActivityDataPage delete flows', () => {
         unit: 'kWh',
         factorValue: 0.02,
         resultUnit: 'kgCO2e/kWh',
-        sourceAuthority: 'CarbonLite',
+        sourceAuthority: 'Environment and Climate Change Canada',
+        verified: true,
+        verificationStatus: 'VERIFIED',
+        applicability: 'CORPORATE_INVENTORY',
+        emissionBasis: 'DIRECT_CO2E',
         sourceYear: 2025,
         jurisdictionCountry: 'Canada',
         jurisdictionRegion: 'British Columbia',
@@ -225,7 +235,7 @@ describe('ActivityDataPage delete flows', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: /^Delete/i }));
   }
 
-  it('navigates Add data to Input Data with manual entry focused', async () => {
+  it('shows secondary Add more data navigation to Step 2 while keeping Data records in Step 3', async () => {
     render(
       <MemoryRouter initialEntries={['/data-records']}>
         <ToastProvider>
@@ -239,7 +249,16 @@ describe('ActivityDataPage delete flows', () => {
       </MemoryRouter>,
     );
 
-    await userEvent.click(screen.getByRole('button', { name: /^Add data$/i }));
+    const addMoreData = screen.getByRole('button', { name: 'Add more data' });
+    expect(screen.queryByRole('button', { name: /^Add data$/i })).not.toBeInTheDocument();
+    expect(addMoreData).toHaveAccessibleDescription('Go to step 2 · Add data');
+    expect(addMoreData).toHaveStyle({ background: '#ffffff', color: '#334155' });
+    expect(screen.getByText('Step 3 of 5 · Resolve issues')).toHaveAttribute('aria-current', 'step');
+    expect(screen.queryByRole('group', { name: /Activity row/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Save row|Add activity record/i })).not.toBeInTheDocument();
+    expect(document.querySelector('input[type="file"]')).not.toBeInTheDocument();
+
+    await userEvent.click(addMoreData);
 
     expect(screen.getByText('Input Data focus: manual')).toBeInTheDocument();
   });
@@ -256,7 +275,7 @@ describe('ActivityDataPage delete flows', () => {
 
     expect(screen.getByText('Loading activity records...')).toBeInTheDocument();
     expect(screen.getByLabelText('Loading data records')).toBeInTheDocument();
-    ['Total Activity Records', 'Manual Entries', 'Imported'].forEach((title) => {
+    ['Total activity records', 'Manual entries', 'Imported'].forEach((title) => {
       const card = screen.getByText(title).parentElement;
       expect(card).not.toBeNull();
       expect(within(card as HTMLElement).getByText('—')).toBeInTheDocument();
@@ -270,7 +289,7 @@ describe('ActivityDataPage delete flows', () => {
 
     expect(await screen.findByText('Diesel')).toBeInTheDocument();
     expect(screen.queryByLabelText('Loading data records')).not.toBeInTheDocument();
-    expect(within(screen.getByText('Total Activity Records').parentElement as HTMLElement).getByText('2')).toBeInTheDocument();
+    expect(within(screen.getByText('Total activity records').parentElement as HTMLElement).getByText('2')).toBeInTheDocument();
   });
 
   it('shows a retryable error state when activity records fail to load', async () => {
@@ -293,7 +312,7 @@ describe('ActivityDataPage delete flows', () => {
     expect(await screen.findByText('Diesel')).toBeInTheDocument();
   });
 
-  it('shows Site / Facility values and groups blank records as Unassigned', async () => {
+  it('shows Site / facility values and groups blank records as Unassigned', async () => {
     mockActivityRecords([
       {
         ...records[0],
@@ -324,7 +343,7 @@ describe('ActivityDataPage delete flows', () => {
     const row = await screen.findByTestId('activity-row-activity-1');
 
     expect(screen.getByText(/Read-only access:/i)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /^Add data$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Add more data$/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Delete selected/i })).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/More actions for/i)).not.toBeInTheDocument();
     expect(within(row).getByRole('button', { name: 'View' })).toBeEnabled();
@@ -338,7 +357,7 @@ describe('ActivityDataPage delete flows', () => {
     });
     expect(screen.queryByRole('toolbar', { name: /Selected records actions/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Set Site \/ Facility$/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /^Set Province$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Set province$/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^More ▾$/i })).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/Site \/ Facility to apply to selected records/i)).not.toBeInTheDocument();
     expect(
@@ -349,7 +368,13 @@ describe('ActivityDataPage delete flows', () => {
   it('requires admins to type RESET DEMO DATA before confirming demo data reset', async () => {
     localStorage.setItem(
       'currentUser',
-      JSON.stringify({ email: 'admin@example.com', role: 'ADMIN', organizationId: 'org-1' }),
+      JSON.stringify({
+        email: 'admin@example.com',
+        role: 'ADMIN',
+        organizationId: 'org-1',
+        accountType: 'INTERNAL_TEST',
+        allowDemoFactorsForCalculations: true,
+      }),
     );
     localStorage.setItem('carbonlite-upload-review-draft', 'stale');
     const resetEventListener = vi.fn();
@@ -359,12 +384,12 @@ describe('ActivityDataPage delete flows', () => {
 
     await screen.findByText('Diesel');
     await userEvent.click(
-      screen.getByRole('button', { name: /^Reset Demo Data$/i }),
+      screen.getByRole('button', { name: /^Reset demo data$/i }),
     );
 
-    const dialog = screen.getByRole('dialog', { name: 'Reset Demo Data' });
+    const dialog = screen.getByRole('dialog', { name: 'Reset demo data' });
     const confirmButton = within(dialog).getByRole('button', {
-      name: /^Reset Demo Data$/i,
+      name: /^Reset demo data$/i,
     });
 
     expect(
@@ -400,6 +425,28 @@ describe('ActivityDataPage delete flows', () => {
       ),
     ).toBeInTheDocument();
     window.removeEventListener('carbonlite:demo-data-reset', resetEventListener);
+  });
+
+  it('hides demo reset for a real customer organization admin', async () => {
+    localStorage.setItem(
+      'currentUser',
+      JSON.stringify({
+        email: 'customer-admin@example.com',
+        role: 'ADMIN',
+        membershipRole: 'ADMIN',
+        platformRole: 'USER',
+        organizationId: 'customer-org-1',
+        accountType: 'CUSTOMER',
+        status: 'ACTIVE',
+        allowDemoFactorsForCalculations: false,
+      }),
+    );
+    renderPage();
+
+    await screen.findByText('Diesel');
+    expect(screen.getByRole('button', { name: /^Recalculate activity records$/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Reset demo data$/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/pilot resets/i)).not.toBeInTheDocument();
   });
 
   it('moves Delete selected into the More menu after selection', async () => {
@@ -507,7 +554,7 @@ describe('ActivityDataPage delete flows', () => {
 
     expect(screen.getByText('4 records selected · 3 electricity records eligible')).toBeInTheDocument();
 
-    const openProvinceButton = screen.getByRole('button', { name: /^Set Province$/i });
+    const openProvinceButton = screen.getByRole('button', { name: /^Set province$/i });
     expect(openProvinceButton).toBeEnabled();
     await userEvent.click(openProvinceButton);
     const applyProvinceButton = screen.getByRole('button', { name: /^Apply$/i });
@@ -617,7 +664,7 @@ describe('ActivityDataPage delete flows', () => {
       );
     });
 
-    expect(await screen.findByText('Site / Facility updated for 5 records.')).toBeInTheDocument();
+    expect(await screen.findByText('Site / facility updated for 5 records.')).toBeInTheDocument();
     expect(screen.queryByLabelText(/Site \/ Facility to apply to selected records/i)).not.toBeInTheDocument();
     expect(screen.getByText('5 records selected · 1 electricity record eligible')).toBeInTheDocument();
 
@@ -723,7 +770,7 @@ describe('ActivityDataPage delete flows', () => {
     ).toBeInTheDocument();
   });
 
-  it('hides Set Site / Facility for pilot reviewer accounts', async () => {
+  it('hides Set site / facility for pilot reviewer accounts', async () => {
     localStorage.setItem(
       'currentUser',
       JSON.stringify({
@@ -741,7 +788,7 @@ describe('ActivityDataPage delete flows', () => {
     expect(screen.queryByLabelText(/Site \/ Facility to apply to selected records/i)).not.toBeInTheDocument();
   });
 
-  it('enables Set Province for 15 selected records when 3 selected electricity records already have province', async () => {
+  it('enables Set province for 15 selected records when 3 selected electricity records already have province', async () => {
     vi.mocked(bulkUpdateActivityProvince).mockResolvedValue({ updatedCount: 3 } as any);
     const fifteenRecords = Array.from({ length: 15 }, (_, index) => {
       const rowNumber = index + 1;
@@ -800,7 +847,7 @@ describe('ActivityDataPage delete flows', () => {
 
     expect(screen.getByText('15 records selected · 3 electricity records eligible')).toBeInTheDocument();
 
-    const openProvinceButton = screen.getByRole('button', { name: /^Set Province$/i });
+    const openProvinceButton = screen.getByRole('button', { name: /^Set province$/i });
     expect(openProvinceButton).toBeEnabled();
     await userEvent.click(openProvinceButton);
     expect(screen.queryByLabelText(/Site \/ Facility to apply to selected records/i)).not.toBeInTheDocument();
@@ -851,7 +898,7 @@ describe('ActivityDataPage delete flows', () => {
 
     expect(screen.getByText('2 records selected · 1 electricity record eligible')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: /^Set Province$/i }));
+    await user.click(screen.getByRole('button', { name: /^Set province$/i }));
 
     await user.selectOptions(
       screen.getByRole('combobox', { name: /Province to apply to selected electricity records/i }),
@@ -862,12 +909,12 @@ describe('ActivityDataPage delete flows', () => {
     expect(screen.getByRole('button', { name: /^Apply$/i })).toBeEnabled();
 
     await user.click(screen.getByRole('button', { name: /^Columns$/i }));
-    await user.click(screen.getByRole('checkbox', { name: /Source Reference/i }));
+    await user.click(screen.getByRole('checkbox', { name: /Source reference/i }));
 
     expect(screen.getByText('2 records selected · 1 electricity record eligible')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Apply$/i })).toBeEnabled();
 
-    await user.click(screen.getByRole('button', { name: /^Export Records$/i }));
+    await user.click(screen.getByRole('button', { name: /^Export records$/i }));
 
     expect(screen.getByText('2 records selected · 1 electricity record eligible')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Apply$/i })).toBeEnabled();
@@ -902,7 +949,7 @@ describe('ActivityDataPage delete flows', () => {
     });
   });
 
-  it('keeps Set Province disabled when selected rows contain no electricity records', async () => {
+  it('keeps Set province disabled when selected rows contain no electricity records', async () => {
     mockActivityRecords([
       {
         id: 'natural-gas-selected',
@@ -934,7 +981,7 @@ describe('ActivityDataPage delete flows', () => {
     await userEvent.click(within(dieselRow).getByRole('checkbox'));
 
     expect(screen.getByText('2 records selected · 0 electricity records eligible')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^Set Province$/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^Set province$/i })).toBeDisabled();
     expect(
       screen.queryByRole('combobox', { name: /Province to apply to selected electricity records/i }),
     ).not.toBeInTheDocument();
@@ -963,7 +1010,7 @@ describe('ActivityDataPage delete flows', () => {
 
     expect(screen.getByText('1 record selected · 1 electricity record eligible')).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole('button', { name: /^Set Province$/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^Set province$/i }));
 
     await userEvent.selectOptions(
       screen.getByRole('combobox', { name: /Province to apply to selected electricity records/i }),
@@ -1006,7 +1053,7 @@ describe('ActivityDataPage delete flows', () => {
 
     expect(screen.getByText('1 record selected · 1 electricity record eligible')).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole('button', { name: /^Set Province$/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^Set province$/i }));
 
     await userEvent.selectOptions(
       screen.getByRole('combobox', { name: /Province to apply to selected electricity records/i }),
@@ -1049,7 +1096,7 @@ describe('ActivityDataPage delete flows', () => {
 
     const row = await screen.findByTestId('activity-row-electricity-has-province-cancel');
     await userEvent.click(within(row).getByRole('checkbox'));
-    await userEvent.click(screen.getByRole('button', { name: /^Set Province$/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^Set province$/i }));
     await userEvent.selectOptions(
       screen.getByRole('combobox', { name: /Province to apply to selected electricity records/i }),
       'Alberta',
@@ -1084,7 +1131,7 @@ describe('ActivityDataPage delete flows', () => {
 
     expect(screen.getByText('1 record selected · 1 electricity record eligible')).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole('button', { name: /^Set Province$/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^Set province$/i }));
 
     await userEvent.selectOptions(
       screen.getByRole('combobox', { name: /Province to apply to selected electricity records/i }),
@@ -1128,14 +1175,14 @@ describe('ActivityDataPage delete flows', () => {
     renderPage();
 
     const row = await screen.findByTestId('activity-row-electricity-user-missing-province');
-    expect(screen.getByRole('button', { name: /^Add data$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Add more data$/i })).toBeInTheDocument();
     expect(screen.getByLabelText(/More actions for/i)).toBeInTheDocument();
 
     await userEvent.click(within(row).getByRole('checkbox'));
     await userEvent.click(screen.getByRole('button', { name: /^More ▾$/i }));
     expect(screen.getByRole('menuitem', { name: /^Delete selected\.\.\.$/i })).toBeVisible();
     await userEvent.click(screen.getByRole('button', { name: /^More ▾$/i }));
-    await userEvent.click(screen.getByRole('button', { name: /^Set Province$/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^Set province$/i }));
     await userEvent.selectOptions(
       screen.getByRole('combobox', { name: /Province to apply to selected electricity records/i }),
       'Alberta',
@@ -1306,7 +1353,7 @@ describe('ActivityDataPage delete flows', () => {
     renderPage();
 
     expect(await screen.findByText('Diesel')).toBeInTheDocument();
-    expect(screen.getByText('Source Reference')).toBeInTheDocument();
+    expect(screen.getByText('Source reference')).toBeInTheDocument();
     expect(screen.getAllByText('Manual Entry').length).toBeGreaterThan(0);
     expect(screen.getByText('PDF Extraction')).toBeInTheDocument();
     expect(
@@ -1327,7 +1374,7 @@ describe('ActivityDataPage delete flows', () => {
         facilityName: null,
         sourceType: 'AI_EXTRACTION',
         sourceFileName: 'bc hydro.pdf',
-        sourceReference: 'Source review required',
+        sourceReference: 'Source information needed',
         sourceReviewStatus: 'REVIEW_REQUIRED',
         sourceDocumentId: 'doc-bc-hydro',
         calculationStatus: 'CALCULATED',
@@ -1339,12 +1386,12 @@ describe('ActivityDataPage delete flows', () => {
 
     const row = await screen.findByTestId('activity-row-activity-bc-hydro');
     expect(within(row).getByText('bc hydro.pdf')).toBeInTheDocument();
-    expect(within(row).queryByText(/Source review required/i)).not.toBeInTheDocument();
+    expect(within(row).queryByText(/Source information needed/i)).not.toBeInTheDocument();
 
     await userEvent.click(within(row).getByRole('button', { name: 'View' }));
 
-    const dialog = screen.getByRole('dialog', { name: 'Activity Record Details' });
-    expect(within(dialog).getByText('Calculated')).toBeInTheDocument();
+    const dialog = screen.getByRole('dialog', { name: 'Activity record details' });
+    expect(within(dialog).getAllByText('Calculated').length).toBeGreaterThan(0);
     expect(within(dialog).getByText('Electricity')).toBeInTheDocument();
     expect(within(dialog).getByText('389')).toBeInTheDocument();
     expect(within(dialog).getByText('kWh')).toBeInTheDocument();
@@ -1352,11 +1399,59 @@ describe('ActivityDataPage delete flows', () => {
     expect(within(dialog).getByText('British Columbia')).toBeInTheDocument();
     expect(within(dialog).getByText('Unassigned')).toBeInTheDocument();
     expect(within(dialog).getByText('PDF Extraction')).toBeInTheDocument();
-    expect(within(dialog).getByText('Source File')).toBeInTheDocument();
+    expect(within(dialog).getByText('Source file')).toBeInTheDocument();
     expect(within(dialog).getAllByText('bc hydro.pdf').length).toBeGreaterThan(0);
-    expect(within(dialog).getByText('Source Review')).toBeInTheDocument();
+    expect(within(dialog).getByText('Source data status')).toBeInTheDocument();
     expect(within(dialog).getByText('Review required')).toBeInTheDocument();
-    expect(within(dialog).queryByText('bc hydro.pdf · Source review required')).not.toBeInTheDocument();
+    expect(within(dialog).queryByText('bc hydro.pdf · Source information needed')).not.toBeInTheDocument();
+  });
+
+  it('shows customer status language without raw diagnostic codes in data record details', async () => {
+    mockActivityRecords([{
+      id: 'activity-friendly-status',
+      activityType: 'HOTEL',
+      recordDate: '2026-07-01',
+      quantity: 2,
+      unit: 'nights',
+      sourceType: 'MANUAL',
+      matchingStatus: 'UNIT_MISMATCH',
+      calculationStatus: 'UNIT_MISMATCH',
+      reportTreatment: 'EXCLUDED',
+    }] as any);
+
+    renderPage();
+    const row = await screen.findByTestId('activity-row-activity-friendly-status');
+    await userEvent.click(within(row).getByRole('button', { name: 'View' }));
+
+    const dialog = screen.getByRole('dialog', { name: 'Activity record details' });
+    expect(within(dialog).getByText('Factor matching')).toBeInTheDocument();
+    expect(within(dialog).getByText('Totals treatment')).toBeInTheDocument();
+    expect(within(dialog).getAllByText('Unit needs correction').length).toBeGreaterThan(0);
+    expect(within(dialog).getByText('Not included in totals')).toBeInTheDocument();
+    expect(dialog).not.toHaveTextContent('UNIT_MISMATCH');
+    expect(dialog).not.toHaveTextContent('excludedFromTotals');
+    expect(within(dialog).queryByText('Canonical matching status')).not.toBeInTheDocument();
+    expect(within(dialog).queryByText('Report treatment')).not.toBeInTheDocument();
+  });
+
+  it('preserves raw diagnostic codes for platform administrators', async () => {
+    localStorage.setItem('currentUser', JSON.stringify({
+      email: 'platform@example.com', role: 'ADMIN', platformRole: 'ADMIN', organizationId: 'org-1',
+    }));
+    mockActivityRecords([{
+      id: 'activity-admin-diagnostic', activityType: 'DIESEL', recordDate: '2026-07-01',
+      quantity: 2, unit: 'kg', sourceType: 'MANUAL', matchingStatus: 'UNIT_MISMATCH',
+      calculationStatus: 'UNIT_MISMATCH', reportTreatment: 'EXCLUDED',
+    }] as any);
+
+    renderPage();
+    const row = await screen.findByTestId('activity-row-activity-admin-diagnostic');
+    await userEvent.click(within(row).getByRole('button', { name: 'View' }));
+    const dialog = screen.getByRole('dialog', { name: 'Activity record details' });
+    expect(within(dialog).getByText('Internal matching code')).toBeInTheDocument();
+    expect(within(dialog).getAllByText('UNIT_MISMATCH').length).toBeGreaterThan(0);
+    expect(within(dialog).getByText('Internal totals code')).toBeInTheDocument();
+    expect(within(dialog).getByText('EXCLUDED')).toBeInTheDocument();
   });
 
   it('exports selected data records as user-facing CSV without internal ids', async () => {
@@ -1377,7 +1472,7 @@ describe('ActivityDataPage delete flows', () => {
 
     await screen.findByText('Diesel');
     await user.click(screen.getAllByRole('checkbox')[1]);
-    await user.click(screen.getByRole('button', { name: /^Export Records$/i }));
+    await user.click(screen.getByRole('button', { name: /^Export records$/i }));
     await user.click(screen.getByRole('menuitem', { name: /Export selected records/i }));
 
     expect(createObjectURL).toHaveBeenCalledTimes(1);
@@ -1427,7 +1522,7 @@ describe('ActivityDataPage delete flows', () => {
 
     await screen.findByText('Diesel');
     await user.selectOptions(screen.getByRole('combobox', { name: /Show/i }), 'tracked-metric');
-    await user.click(screen.getByRole('button', { name: /^Export Records$/i }));
+    await user.click(screen.getByRole('button', { name: /^Export records$/i }));
     await user.click(screen.getByRole('menuitem', { name: /Export current filtered records/i }));
 
     const csv = await readBlobAsText(exportedBlobs[0]);
@@ -1444,10 +1539,24 @@ describe('ActivityDataPage delete flows', () => {
     renderPage();
 
     await screen.findByText('No saved activity records yet. Add data from Input Data to create records for review.');
-    await user.click(screen.getByRole('button', { name: /^Export Records$/i }));
+    await user.click(screen.getByRole('button', { name: /^Export records$/i }));
     await user.click(screen.getByRole('menuitem', { name: /Export all records/i }));
 
     expect(await screen.findByText('No records available to export.')).toBeInTheDocument();
+    expect(createObjectURL).not.toHaveBeenCalled();
+  });
+
+  it('blocks the loaded records from export after the workspace changes', async () => {
+    const user = userEvent.setup();
+    const createObjectURL = vi.spyOn(URL, 'createObjectURL');
+    renderPage();
+    await screen.findByText('Diesel');
+    localStorage.setItem('currentUser', JSON.stringify({
+      email: 'owner@example.test', role: 'ADMIN', organizationId: 'org-2',
+    }));
+    await user.click(screen.getByRole('button', { name: /^Export records$/i }));
+    await user.click(screen.getByRole('menuitem', { name: /Export all records/i }));
+    expect(await screen.findByText('The active workspace changed. Reload the records before exporting.')).toBeInTheDocument();
     expect(createObjectURL).not.toHaveBeenCalled();
   });
 
@@ -1472,9 +1581,9 @@ describe('ActivityDataPage delete flows', () => {
     expect(moreColumnsButton).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByRole('menu', { name: /Activity table columns/i })).toBeInTheDocument();
 
-    await user.click(screen.getByRole('checkbox', { name: /Source Reference/i }));
+    await user.click(screen.getByRole('checkbox', { name: /Source reference/i }));
 
-    expect(screen.queryByRole('columnheader', { name: 'Source Reference' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: 'Source reference' })).not.toBeInTheDocument();
     expect(screen.getByRole('menu', { name: /Activity table columns/i })).toBeInTheDocument();
 
     await user.click(document.body);
@@ -1586,7 +1695,7 @@ describe('ActivityDataPage delete flows', () => {
 
     const row = await screen.findByTestId('activity-row-activity-diesel-kg');
     expect(within(row).getByText('Diesel')).toBeInTheDocument();
-    expect(within(row).getByText('Unit Mismatch')).toBeInTheDocument();
+    expect(within(row).getByText('Unit needs correction')).toBeInTheDocument();
     expect(within(row).queryByText('Calculated')).not.toBeInTheDocument();
   });
 
@@ -1621,6 +1730,38 @@ describe('ActivityDataPage delete flows', () => {
     const row = await screen.findByTestId('activity-row-activity-bc-electricity-canonical');
     expect(within(row).getByText('Calculated')).toBeInTheDocument();
     expect(within(row).queryByText('Missing Factor')).not.toBeInTheDocument();
+  });
+
+  it('shows location-based Scope 2, province, and factor source year for current electricity', async () => {
+    vi.mocked(getAllConversionFactors).mockResolvedValueOnce([] as any);
+    mockActivityRecords([{
+      id: 'activity-ab-electricity-location-based',
+      activityType: 'ELECTRICITY',
+      recordDate: '2026-07-20',
+      quantity: 1250,
+      unit: 'kWh',
+      jurisdictionCountry: 'Canada',
+      jurisdictionRegion: 'Alberta',
+      sourceType: 'MANUAL',
+      matchingStatus: 'MATCHED',
+      calculationStatus: 'CALCULATED',
+      reportTreatment: 'INCLUDED',
+      scope: 'SCOPE_2',
+      matchedFactorName: 'Electricity - Alberta - 2026 Location-based',
+      matchedFactorSourceYear: 2026,
+      matchedFactorSourceAuthority: 'Environment and Climate Change Canada',
+      calculatedEmissionsKgCO2e: 547.5,
+    }] as any);
+    renderPage();
+
+    const row = await screen.findByTestId('activity-row-activity-ab-electricity-location-based');
+    await userEvent.click(within(row).getByRole('button', { name: 'View' }));
+    const dialog = screen.getByRole('dialog', { name: 'Activity record details' });
+    expect(within(dialog).getByText('Scope 2 — Location-based')).toBeInTheDocument();
+    expect(within(dialog).getByText('Accounting method')).toBeInTheDocument();
+    expect(within(dialog).getByText('Location-based')).toBeInTheDocument();
+    expect(within(dialog).getByText('Alberta')).toBeInTheDocument();
+    expect(within(dialog).getAllByText('2026')).toHaveLength(2);
   });
 
   it('shows accommodation wording for hotel records in pilot reviewer data records', async () => {
@@ -1666,7 +1807,7 @@ describe('ActivityDataPage delete flows', () => {
 
     await userEvent.click(within(row).getByRole('button', { name: /^View$/i }));
 
-    const dialog = await screen.findByRole('dialog', { name: /Activity Record Details/i });
+    const dialog = await screen.findByRole('dialog', { name: /Activity record details/i });
     expect(within(dialog).getAllByText('Business Travel - Accommodation').length).toBeGreaterThan(0);
     expect(within(dialog).getByText('Business Travel - Accommodation - Canada - 2025')).toBeInTheDocument();
     expect(within(dialog).queryByText(/^Hotel$/i)).not.toBeInTheDocument();
@@ -1744,7 +1885,7 @@ describe('ActivityDataPage delete flows', () => {
 
     await screen.findByText('Electricity');
     await userEvent.click(
-      screen.getByRole('button', { name: /^Recalculate Activity Records$/i }),
+      screen.getByRole('button', { name: /^Recalculate activity records$/i }),
     );
 
     await waitFor(() => {
@@ -1782,7 +1923,7 @@ describe('ActivityDataPage delete flows', () => {
     expect(screen.getByText('Electricity')).toBeInTheDocument();
     expect(screen.queryByText('Diesel')).not.toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole('button', { name: 'Clear Filter' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Clear filter' }));
 
     expect(screen.getByText('Diesel')).toBeInTheDocument();
     expect(screen.getByText('Electricity')).toBeInTheDocument();
@@ -1808,12 +1949,12 @@ describe('ActivityDataPage delete flows', () => {
     });
 
     expect(
-      await screen.findByText('Showing 1 record requiring attention.'),
+      await screen.findByText('Showing selected record.'),
     ).toBeInTheDocument();
     expect(await screen.findByText('Electricity')).toBeInTheDocument();
     expect(screen.queryByText('Diesel')).not.toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole('button', { name: 'Clear Filter' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Clear filter' }));
 
     expect(await screen.findByText('Diesel')).toBeInTheDocument();
     expect(await screen.findByText('Electricity')).toBeInTheDocument();
@@ -1858,7 +1999,7 @@ describe('ActivityDataPage delete flows', () => {
     );
     await userEvent.click(within(row).getByRole('button', { name: 'View' }));
 
-    const dialog = screen.getByRole('dialog', { name: 'Activity Record Details' });
+    const dialog = screen.getByRole('dialog', { name: 'Activity record details' });
     expect(within(dialog).getByText('Requires Review')).toBeInTheDocument();
     expect(within(dialog).getByText('Natural Gas')).toBeInTheDocument();
     expect(within(dialog).getByText('Missing unit')).toBeInTheDocument();
@@ -1899,8 +2040,8 @@ describe('ActivityDataPage delete flows', () => {
     const row = await screen.findByTestId('activity-row-activity-1');
     await userEvent.click(within(row).getByRole('button', { name: 'View' }));
 
-    const dialog = screen.getByRole('dialog', { name: 'Activity Record Details' });
-    expect(within(dialog).getByText('Activity Record Details')).toBeInTheDocument();
+    const dialog = screen.getByRole('dialog', { name: 'Activity record details' });
+    expect(within(dialog).getByText('Activity record details')).toBeInTheDocument();
     expect(within(dialog).getByText('Diesel')).toBeInTheDocument();
     expect(within(dialog).getByText('2026-05-14')).toBeInTheDocument();
     expect(within(dialog).getAllByText('Manual Entry').length).toBeGreaterThan(0);
@@ -1912,7 +2053,7 @@ describe('ActivityDataPage delete flows', () => {
       within(dialog).getByRole('button', { name: 'Close activity record details' }),
     );
 
-    expect(screen.queryByRole('dialog', { name: 'Activity Record Details' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Activity record details' })).not.toBeInTheDocument();
   });
 
   it('closes record details with Escape', async () => {
@@ -1921,11 +2062,11 @@ describe('ActivityDataPage delete flows', () => {
     const row = await screen.findByTestId('activity-row-activity-1');
     await userEvent.click(within(row).getByRole('button', { name: 'View' }));
 
-    expect(screen.getByRole('dialog', { name: 'Activity Record Details' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Activity record details' })).toBeInTheDocument();
 
     await userEvent.keyboard('{Escape}');
 
-    expect(screen.queryByRole('dialog', { name: 'Activity Record Details' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Activity record details' })).not.toBeInTheDocument();
   });
 
   it.each(['2026-07-20', '2026-01-15'])(
@@ -2024,7 +2165,7 @@ describe('ActivityDataPage delete flows', () => {
     const unitInput = screen.getByLabelText('Unit') as HTMLInputElement;
     expect(unitInput).toHaveValue('GJ');
 
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: /Activity Type/i }), 'ELECTRICITY');
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: /Activity type/i }), 'ELECTRICITY');
     expect(unitInput).toHaveValue('kWh');
 
     await userEvent.click(screen.getByRole('button', { name: /^Save$/i }));

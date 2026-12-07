@@ -1,3 +1,5 @@
+import { LEGITIMATE_OFFICIAL_FACTOR } from '../test/legitimateFactorMetadata';
+import { pilotConversionFactors } from '../test/pilotEmissionsFixture';
 import { evaluateActivityRecord, isImportEligible } from './canonicalRecordEvaluation';
 import {
   findBestConversionFactorMatch,
@@ -6,11 +8,11 @@ import {
 
 const factors: MatchableConversionFactor[] = [
   {
-    id: 'factor-electricity-ab-2025',
+    id: 'test-approved-corporate-electricity-ab-2025',
     factorType: 'SYSTEM',
     isSystem: true,
     type: 'EMISSION',
-    name: 'Electricity - Alberta',
+    name: 'Test-approved corporate electricity - Alberta',
     activityType: 'ELECTRICITY',
     inputUnit: 'kWh',
     resultUnit: 'kgCO2e',
@@ -19,10 +21,7 @@ const factors: MatchableConversionFactor[] = [
     jurisdictionRegion: 'Alberta',
     sourceYear: 2025,
     factorVersion: 'v1.0',
-    sourceAuthority: 'CarbonLite pilot defaults',
-    sourceReference: 'Pilot factor set',
-    verificationStatus: 'INTERNAL_REVIEW_REQUIRED',
-    confidenceLevel: 'PILOT_ESTIMATE',
+    ...LEGITIMATE_OFFICIAL_FACTOR,
   },
   {
     id: 'factor-hotel-canada-2025',
@@ -38,10 +37,7 @@ const factors: MatchableConversionFactor[] = [
     jurisdictionRegion: 'Canada (Generic)',
     sourceYear: 2025,
     factorVersion: 'v1.0',
-    sourceAuthority: 'CarbonLite pilot defaults',
-    sourceReference: 'Pilot factor set',
-    verificationStatus: 'INTERNAL_REVIEW_REQUIRED',
-    confidenceLevel: 'PILOT_ESTIMATE',
+    ...LEGITIMATE_OFFICIAL_FACTOR,
   },
   {
     id: 'factor-diesel-liters-2025',
@@ -56,6 +52,7 @@ const factors: MatchableConversionFactor[] = [
     jurisdictionCountry: 'Canada',
     jurisdictionRegion: 'Canada',
     sourceYear: 2025,
+    ...LEGITIMATE_OFFICIAL_FACTOR,
   },
 ];
 
@@ -95,7 +92,7 @@ describe('canonical activity record evaluation', () => {
       calculationStatus: 'CALCULATED',
       reportTreatment: 'INCLUDED',
       importEligible: true,
-      matchedFactorName: 'Electricity - Alberta',
+      matchedFactorName: 'Test-approved corporate electricity - Alberta',
       matchedFactorSourceYear: 2025,
       calculatedEmissionsKgCO2e: 519.4,
     });
@@ -121,6 +118,31 @@ describe('canonical activity record evaluation', () => {
       matchedFactorSourceYear: 2025,
       calculatedEmissionsKgCO2e: 60,
     });
+  });
+
+  it('fails closed when the only Alberta electricity candidate is the unsupported pilot estimate', () => {
+    const evaluation = evaluateActivityRecord({
+      activityType: 'Electricity',
+      quantity: 980,
+      unit: 'kWh',
+      jurisdictionCountry: 'Canada',
+      jurisdictionRegion: 'Alberta',
+      recordYear: 2026,
+      organizationId: 'org-1',
+      allowDemoFactorsForCalculations: true,
+      factors: pilotConversionFactors,
+    });
+
+    expect(evaluation).toMatchObject({
+      status: 'NEEDS_REVIEW',
+      matchingStatus: 'FACTOR_NOT_APPROVED',
+      calculationStatus: 'FACTOR_NOT_APPROVED',
+      reportTreatment: 'EXCLUDED',
+      importEligible: false,
+      calculatedEmissionsKgCO2e: null,
+    });
+    expect(evaluation.matchedFactorId).toBeUndefined();
+    expect(evaluation.issues.map((issue) => issue.code)).toContain('FACTOR_NOT_APPROVED');
   });
 
   it('classifies golden needs-review rows as not import eligible with specific issue codes', () => {
@@ -187,6 +209,7 @@ describe('canonical activity record evaluation', () => {
           jurisdictionCountry: 'Canada',
           jurisdictionRegion: 'Canada',
           sourceYear: 2026,
+          ...LEGITIMATE_OFFICIAL_FACTOR,
         },
       ],
     });
@@ -224,6 +247,7 @@ describe('canonical activity record evaluation', () => {
           jurisdictionCountry: 'Canada',
           jurisdictionRegion: 'Alberta',
           sourceYear: 2026,
+          ...LEGITIMATE_OFFICIAL_FACTOR,
         },
       ],
       unitConversions: [
@@ -286,6 +310,7 @@ describe('canonical activity record evaluation', () => {
           jurisdictionCountry: 'Canada',
           jurisdictionRegion: 'Alberta',
           sourceYear: 2026,
+          ...LEGITIMATE_OFFICIAL_FACTOR,
         },
       ],
       unitConversions: [
@@ -324,6 +349,7 @@ describe('canonical activity record evaluation', () => {
         jurisdictionCountry: 'Canada',
         jurisdictionRegion: 'Alberta',
         sourceYear: 2025,
+        ...LEGITIMATE_OFFICIAL_FACTOR,
       },
       {
         id: 'a-factor',
@@ -338,6 +364,7 @@ describe('canonical activity record evaluation', () => {
         jurisdictionCountry: 'Canada',
         jurisdictionRegion: 'Alberta',
         sourceYear: 2025,
+        ...LEGITIMATE_OFFICIAL_FACTOR,
       },
     ];
 

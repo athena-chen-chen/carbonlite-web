@@ -3,6 +3,7 @@ import {
   buildFactorUnitMismatchMessage,
   findBestConversionFactorMatch,
   getCompatibleFactorUnitLabels,
+  getConversionFactorMatchFailureReason,
   getFactorSourceYear,
   getFactorValue,
   type ConversionFactorMatch,
@@ -13,6 +14,8 @@ import {
 import { buildMatchedFactorSnapshot, type FactorSnapshotFields } from './factorCredibility';
 import { inferDefaultScope } from './scopeClassification';
 import { normalizeUnitForDisplay } from './unitNormalization';
+import { deriveHotelActivityBasis } from './hotelActivityBasis';
+import { normalizeAirTravelActivityMetadata } from './airTravelActivity';
 
 export type CanonicalRecordStatus = 'READY' | 'TRACKED_ONLY' | 'NEEDS_REVIEW';
 
@@ -26,6 +29,8 @@ export type CanonicalRecordIssueCode =
   | 'MISSING_PROVINCE'
   | 'UNIT_MISMATCH'
   | 'MISSING_FACTOR'
+  | 'NO_FACTOR_FOUND'
+  | 'FACTOR_NOT_APPROVED'
   | 'CALCULATION_FAILED';
 
 export type CanonicalRecordIssue = {
@@ -47,6 +52,8 @@ export type CanonicalRecordEvaluation = {
     | 'MATCHED'
     | 'TRACKED_ONLY'
     | 'MISSING_FACTOR'
+    | 'NO_FACTOR_FOUND'
+    | 'FACTOR_NOT_APPROVED'
     | 'MISSING_PROVINCE'
     | 'UNIT_MISMATCH'
     | 'REQUIRES_REVIEW';
@@ -54,6 +61,8 @@ export type CanonicalRecordEvaluation = {
     | 'CALCULATED'
     | 'TRACKED_ONLY'
     | 'MISSING_FACTOR'
+    | 'NO_FACTOR_FOUND'
+    | 'FACTOR_NOT_APPROVED'
     | 'MISSING_PROVINCE'
     | 'UNIT_MISMATCH'
     | 'REQUIRES_REVIEW';
@@ -82,9 +91,13 @@ export type ActivityRecordEvaluationInput = {
   jurisdictionRegion?: string | null;
   recordYear?: number | null;
   organizationId?: string | null;
+  allowDemoFactorsForCalculations?: boolean;
   allowPlaceholderConfidence?: boolean;
   factors: MatchableConversionFactor[];
   unitConversions?: MatchableUnitConversion[];
+  rooms?: unknown;
+  nights?: unknown;
+  activityMetadata?: unknown;
 };
 
 const TRACKED_ONLY_ACTIVITY_TYPES = new Set(['WATER', 'WATER_USAGE']);
@@ -106,6 +119,8 @@ function buildNeedsReviewEvaluation(input: {
       ? 'UNIT_MISMATCH'
       : primaryIssue?.code === 'MISSING_FACTOR'
       ? 'MISSING_FACTOR'
+      : primaryIssue?.code === 'NO_FACTOR_FOUND' || primaryIssue?.code === 'FACTOR_NOT_APPROVED'
+      ? primaryIssue.code
       : 'REQUIRES_REVIEW');
 
   return {
@@ -135,11 +150,24 @@ export function evaluateActivityRecord(
   input: ActivityRecordEvaluationInput,
 ): CanonicalRecordEvaluation {
   const activityType = normalizeActivityType(input.activityType) ?? '';
-  const quantityText = String(input.quantity ?? '').trim();
-  const quantity = Number(input.quantity);
-  const unit = normalizeUnitForDisplay(input.unit);
+  const hotelBasis = deriveHotelActivityBasis({ activityType, rooms: input.rooms, nights: input.nights });
+  const canonicalQuantity = hotelBasis.status === 'DERIVED' ? hotelBasis.basis.roomNights : input.quantity;
+  const canonicalUnit = hotelBasis.status === 'DERIVED' ? 'room-night' : input.unit;
+  const quantityText = String(canonicalQuantity ?? '').trim();
+  const quantity = Number(canonicalQuantity);
+  const unit = normalizeUnitForDisplay(canonicalUnit);
   const normalizedUnit = unit.status === 'valid' ? unit.value : '';
   const issues: CanonicalRecordIssue[] = [];
+
+  if (hotelBasis.status === 'INCOMPLETE' || hotelBasis.status === 'INVALID') {
+    issues.push({
+      code: 'INVALID_QUANTITY',
+      field: 'quantity',
+      message: hotelBasis.status === 'INVALID'
+        ? 'Hotel rooms and nights must both be valid numbers greater than 0.'
+        : 'Hotel room-night requires both rooms and nights; no missing value is assumed.',
+    });
+  }
 
   if (!String(input.activityType ?? '').trim()) {
     issues.push({
@@ -187,6 +215,23 @@ export function evaluateActivityRecord(
     return buildNeedsReviewEvaluation({ activityType, normalizedUnit, issues });
   }
 
+  if (activityType === 'AIR_TRAVEL') {
+    const airTravelMetadata = normalizeAirTravelActivityMetadata(input.activityMetadata);
+    if (!airTravelMetadata || normalizedUnit !== 'passenger-km') {
+      return buildNeedsReviewEvaluation({
+        activityType,
+        normalizedUnit,
+        issues: [{
+          code: 'UNIT_MISMATCH',
+          field: 'unit',
+          message: 'Air Travel requires origin airport, destination airport, passenger count, trip type, and server-derived passenger-km.',
+        }],
+        matchingStatus: 'UNIT_MISMATCH',
+        calculationStatus: 'UNIT_MISMATCH',
+      });
+    }
+  }
+
   if (activityType === 'ELECTRICITY' && !String(input.jurisdictionRegion ?? '').trim()) {
     return buildNeedsReviewEvaluation({
       activityType,
@@ -229,6 +274,7 @@ export function evaluateActivityRecord(
     recordYear: input.recordYear,
     quantity,
     organizationId: input.organizationId,
+    allowDemoFactorsForCalculations: input.allowDemoFactorsForCalculations,
     allowPlaceholderConfidence: input.allowPlaceholderConfidence,
     factors: input.factors,
     unitConversions: input.unitConversions,
@@ -242,7 +288,8 @@ export function evaluateActivityRecord(
       jurisdictionRegion: input.jurisdictionRegion,
       recordYear: input.recordYear,
       organizationId: input.organizationId,
-      allowPlaceholderConfidence: input.allowPlaceholderConfidence,
+      allowDemoFactorsForCalculations: input.allowDemoFactorsForCalculations,
+    allowPlaceholderConfidence: input.allowPlaceholderConfidence,
       factors: input.factors,
     }).filter((compatibleUnit) => compatibleUnit.toLowerCase() !== normalizedUnit.toLowerCase());
 
@@ -266,18 +313,32 @@ export function evaluateActivityRecord(
       });
     }
 
+    const failureReason = getConversionFactorMatchFailureReason({
+      activityType,
+      inputUnit: normalizedUnit,
+      jurisdictionCountry: input.jurisdictionCountry,
+      jurisdictionRegion: input.jurisdictionRegion,
+      organizationId: input.organizationId,
+      allowDemoFactorsForCalculations: input.allowDemoFactorsForCalculations,
+      allowPlaceholderConfidence: input.allowPlaceholderConfidence,
+      factors: input.factors,
+    });
+    const message = failureReason === 'FACTOR_NOT_APPROVED'
+      ? 'Factor found, but it is not approved for automatic calculation.'
+      : 'No matching emission factor is available for this record.';
+
     return buildNeedsReviewEvaluation({
       activityType,
       normalizedUnit,
       issues: [
         {
-          code: 'MISSING_FACTOR',
+          code: failureReason,
           field: 'factor',
-          message: 'No matching emission factor is available for this record.',
+          message,
         },
       ],
-      matchingStatus: 'MISSING_FACTOR',
-      calculationStatus: 'MISSING_FACTOR',
+      matchingStatus: failureReason,
+      calculationStatus: failureReason,
     });
   }
 

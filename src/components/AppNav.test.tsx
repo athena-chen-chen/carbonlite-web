@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from '../auth/AuthProvider';
@@ -85,20 +85,20 @@ describe('AppNav logout flow', () => {
     );
 
     [
-      'Input Data',
-      'Data Records',
-      'Organization & Boundary',
-      'Calculation Review',
+      'Input data',
+      'Data records',
+      'Calculation results',
       'Reports',
     ].forEach((label) => {
       expect(screen.getByRole('link', { name: label })).toHaveAttribute('href');
     });
     expect(screen.queryByRole('link', { name: 'Input Review' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Calculation Review', exact: true })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /exit demo/i })).not.toBeInTheDocument();
   });
 
   it.each(['/calculation-review', '/metrics-summary'])(
-    'highlights Calculation Review for %s',
+    'highlights Calculation Results for %s',
     (path) => {
       localStorage.setItem('accessToken', 'valid-token');
       localStorage.setItem(
@@ -114,11 +114,11 @@ describe('AppNav logout flow', () => {
         </MemoryRouter>,
       );
 
-      expect(screen.getByRole('link', { name: 'Calculation Review' })).toHaveStyle({
+      expect(screen.getByRole('link', { name: 'Calculation results' })).toHaveStyle({
         background: '#111',
         color: '#fff',
       });
-      expect(screen.getByRole('link', { name: 'Input Data' })).toHaveStyle({
+      expect(screen.getByRole('link', { name: 'Input data' })).toHaveStyle({
         background: 'transparent',
         color: '#222',
       });
@@ -140,14 +140,14 @@ describe('AppNav logout flow', () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByRole('link', { name: 'Input Data' })).toHaveStyle({
+    expect(screen.getByRole('link', { name: 'Input data' })).toHaveStyle({
       background: '#111',
       color: '#fff',
     });
     expect(screen.queryByRole('link', { name: 'Input Review' })).not.toBeInTheDocument();
   });
 
-  it('promotes the five workflow pages and keeps supporting tools under Settings', async () => {
+  it('keeps the primary navigation compact and puts organization setup first in Settings', async () => {
     localStorage.setItem('accessToken', 'valid-token');
     localStorage.setItem(
       'currentUser',
@@ -166,24 +166,33 @@ describe('AppNav logout flow', () => {
       </MemoryRouter>,
     );
 
-    const workflowLabels = ['Organization & Boundary', 'Input Data', 'Data Records', 'Calculation Review', 'Reports'];
-    const links = screen.getAllByRole('link').map((link) => link.textContent);
-    expect(links.filter((label) => workflowLabels.includes(label ?? ''))).toEqual(workflowLabels);
-    expect(screen.queryByRole('link', { name: 'Emission Factors' })).not.toBeInTheDocument();
+    const nav = within(screen.getByRole('navigation'));
+    expect(nav.getAllByRole('link').map((link) => link.textContent)).toEqual([
+      'Home', 'Input data', 'Data records', 'Calculation results', 'Reports',
+    ]);
+    const settingsButton = nav.getByRole('button', { name: 'Settings' });
+    settingsButton.focus();
+    await userEvent.keyboard('{Enter}');
+    const menu = within(nav.getByRole('menu'));
+    expect(menu.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
+      'Organization & boundary', 'Data collection guide', 'Emission factors',
+    ]);
+    const organization = menu.getByRole('menuitem', { name: 'Organization & boundary' });
+    expect(organization).toHaveAttribute('href', '/organization-profile');
 
-    const settingsButton = screen.getByRole('button', { name: /^Settings\s*▾?$/i });
-    await userEvent.click(settingsButton);
-
-    expect(screen.getByRole('menuitem', { name: 'Data Collection Guide' })).toHaveAttribute(
+    expect(screen.getByRole('menuitem', { name: 'Data collection guide' })).toHaveAttribute(
       'href',
       '/data-collection-guide',
     );
-    expect(screen.getByRole('menuitem', { name: 'Emission Factors' })).toHaveAttribute('href', '/conversion-factors');
+    expect(screen.getByRole('menuitem', { name: 'Emission factors' })).toHaveAttribute('href', '/conversion-factors');
 
-    await userEvent.click(screen.getByRole('button', { name: /^Admin\s*▾?$/i }));
+    await userEvent.tab();
+    expect(organization).toHaveFocus();
+    await userEvent.keyboard('{Enter}');
+    expect(settingsButton).toHaveStyle({ background: '#111', color: '#fff' });
+    expect(settingsButton).toHaveAttribute('aria-expanded', 'false');
 
-    expect(screen.queryByRole('menuitem', { name: 'Organization & Boundary' })).not.toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: 'Pilot Reviewers' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Admin\s*▾?$/i })).not.toBeInTheDocument();
   });
 
   it('preserves active Input Review document context from Data Records', () => {
@@ -213,7 +222,7 @@ describe('AppNav logout flow', () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByRole('link', { name: 'Input Data' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Input data' })).toHaveAttribute(
       'href',
       '/input-data?documentId=document-a&view=review',
     );
@@ -273,16 +282,16 @@ describe('AppNav logout flow', () => {
     await userEvent.click(bannerFeedbackButton);
     expect(feedbackListener).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('link', { name: 'Home' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Input Data' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Input data' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Input Review' })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Review Guide' })).toHaveAttribute(
       'href',
       '/pilot-review-instructions',
     );
-    expect(screen.getByRole('link', { name: 'Data Records' })).toHaveAttribute('href', '/data-records');
-    expect(screen.getByRole('link', { name: 'Calculation Review' })).toHaveAttribute('href', '/metrics-summary');
+    expect(screen.getByRole('link', { name: 'Data records' })).toHaveAttribute('href', '/data-records');
+    expect(screen.getByRole('link', { name: 'Calculation results' })).toHaveAttribute('href', '/metrics-summary');
     expect(screen.getByRole('link', { name: 'Reports' })).toHaveAttribute('href', '/reports');
-    expect(screen.getByRole('button', { name: /^Workspace Info\s*▾?$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Workspace info\s*▾?$/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /admin/i })).not.toBeInTheDocument();
 
     window.removeEventListener(OPEN_FEEDBACK_OVERLAY_EVENT, feedbackListener);
@@ -296,6 +305,7 @@ describe('AppNav logout flow', () => {
         email: 'admin@example.com',
         organizationName: 'CarbonLite',
         role: 'ADMIN',
+        platformRole: 'ADMIN',
       }),
     );
 
@@ -321,11 +331,11 @@ describe('AppNav logout flow', () => {
       'aria-expanded',
       'true',
     );
-    expect(screen.getByRole('menuitem', { name: 'Pilot Reviewers' })).toHaveAttribute(
+    expect(screen.getByRole('menuitem', { name: 'Pilot reviewers' })).toHaveAttribute(
       'href',
       '/admin/pilot-reviewers',
     );
-    expect(screen.getByRole('menuitem', { name: 'Review Instructions' })).toHaveAttribute(
+    expect(screen.getByRole('menuitem', { name: 'Review instructions' })).toHaveAttribute(
       'href',
       '/pilot-review-instructions',
     );

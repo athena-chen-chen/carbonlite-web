@@ -14,21 +14,21 @@ import {
 
 const navItems = [
   { to: '/', label: 'Home' },
-  { to: '/organization-profile', label: 'Organization & Boundary' },
-  { to: INPUT_DATA_ROUTE, label: 'Input Data', activePaths: [LEGACY_UPLOAD_ROUTE] },
-  { to: DATA_RECORDS_ROUTE, label: 'Data Records', activePaths: ['/activity-records', '/activity-data'] },
-  { to: CALCULATION_REVIEW_ROUTE, label: 'Calculation Review', activePaths: ['/calculation-review'] },
+  { to: INPUT_DATA_ROUTE, label: 'Input data', activePaths: [LEGACY_UPLOAD_ROUTE] },
+  { to: DATA_RECORDS_ROUTE, label: 'Data records', activePaths: ['/activity-records', '/activity-data'] },
+  { to: CALCULATION_REVIEW_ROUTE, label: 'Calculation results', activePaths: ['/calculation-review'] },
   { to: REPORTS_ROUTE, label: 'Reports' },
 ] as const;
 
 const settingsNavItems = [
-  { to: '/data-collection-guide', label: 'Data Collection Guide' },
-  { to: '/conversion-factors', label: 'Emission Factors' },
+  { to: '/organization-profile', label: 'Organization & boundary' },
+  { to: '/data-collection-guide', label: 'Data collection guide' },
+  { to: '/conversion-factors', label: 'Emission factors' },
 ] as const;
 
 const adminNavItems = [
-  { to: '/admin/pilot-reviewers', label: 'Pilot Reviewers' },
-  { to: '/pilot-review-instructions', label: 'Review Instructions' },
+  { to: '/admin/pilot-reviewers', label: 'Pilot reviewers' },
+  { to: '/pilot-review-instructions', label: 'Review instructions' },
   { to: '/feedback', label: 'Feedback' },
   { to: '/activity', label: 'Activity', activePaths: ['/user-activity', '/admin/activity'] },
 ] as const;
@@ -71,6 +71,7 @@ const workspaceStyle: React.CSSProperties = {
 };
 
 const navStyle: React.CSSProperties = {
+  position: 'relative',
   display: 'flex',
   gap: 6,
   flexWrap: 'wrap',
@@ -108,7 +109,7 @@ function getLinkStyle(isActive: boolean): React.CSSProperties {
 }
 
 export function AppNav() {
-  const { isAuthenticated, isAdmin, logout, user } = useAuth();
+  const { isAuthenticated, isPlatformAdmin, logout, user } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const workspaceName = getOrganizationName(user);
@@ -246,7 +247,7 @@ export function AppNav() {
                 </NavLink>
               ) : null}
               {isAuthenticated ? (
-                <div style={adminDropdownStyle}>
+                <div className="relative shrink-0 max-[480px]:static">
                   <button
                     ref={settingsMenuButtonRef}
                     type="button"
@@ -259,7 +260,7 @@ export function AppNav() {
                     aria-haspopup="menu"
                     aria-expanded={isSettingsMenuOpen}
                   >
-                    {showPilotReviewerBanner ? 'Workspace Info' : 'Settings'} <span aria-hidden="true">▾</span>
+                    {showPilotReviewerBanner ? 'Workspace info' : 'Settings'} <span aria-hidden="true">▾</span>
                   </button>
                   {isSettingsMenuOpen ? (
                     <div ref={settingsMenuRef} role="menu" style={adminMenuStyle}>
@@ -281,7 +282,7 @@ export function AppNav() {
                   ) : null}
                 </div>
               ) : null}
-              {isAdmin && canViewAdmin(user) ? (
+              {isPlatformAdmin && canViewAdmin(user) ? (
                 <div style={adminDropdownStyle}>
                   <button
                     ref={adminMenuButtonRef}

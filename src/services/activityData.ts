@@ -6,6 +6,7 @@ import {
   canClearActivityRecords,
   canImportDraftRows,
   canManageActivityRecords,
+  canResetDemoData,
   canSetFacilityForActivityRecords,
   canSetProvinceForActivityRecords,
   requirePermission,
@@ -16,12 +17,16 @@ import {
   getOrganizationId,
 } from './auth';
 import { getActivitySourceType } from '../utils/activitySourceType';
+import type { AirTravelActivityMetadataV1 } from '../utils/airTravelActivity';
 
 export type ActivityDataInput = {
   activityType: string;
   recordDate: string | null;
   quantity: number;
   unit: string;
+  rooms?: number;
+  nights?: number;
+  activityMetadata?: AirTravelActivityMetadataV1;
   jurisdictionCountry?: string;
   jurisdictionRegion?: string;
   recordYear?: number;
@@ -87,6 +92,7 @@ export type ActivityDataItem = {
   importBatchId?: string | null;
   dateEstimated?: boolean | null;
   activityType: string;
+  activityMetadata?: AirTravelActivityMetadataV1 | null;
   customTypeLabel?: string | null;
   recordDate: string | null;
   periodStart?: string | null;
@@ -325,21 +331,24 @@ export async function getAllActivityData(params?: {
   dateTo?: string;
   search?: string;
 }) {
-  const firstPage = (await getActivityDataList({
-    ...params,
-    page: 1,
-    pageSize: ACTIVITY_DATA_PAGE_SIZE,
-  })) as ActivityDataListResponse;
+  const organizationId = getOrganizationId(getCurrentUser());
+  if (!organizationId) return [];
 
+  async function getWorkspacePage(page: number) {
+    const result = await getActivityDataList({ ...params, page, pageSize: ACTIVITY_DATA_PAGE_SIZE });
+    if (getOrganizationId(getCurrentUser()) !== organizationId ||
+        result.items.some((item) => item.organizationId !== organizationId)) {
+      throw new Error('Activity data workspace changed. Reload and try again.');
+    }
+    return result;
+  }
+
+  const firstPage = await getWorkspacePage(1);
   const totalPages = Math.max(1, Number(firstPage.totalPages ?? 1));
   const items = [...(firstPage.items ?? [])];
 
   for (let page = 2; page <= totalPages; page += 1) {
-    const nextPage = (await getActivityDataList({
-      ...params,
-      page,
-      pageSize: ACTIVITY_DATA_PAGE_SIZE,
-    })) as ActivityDataListResponse;
+    const nextPage = await getWorkspacePage(page);
 
     items.push(...(nextPage.items ?? []));
   }
@@ -571,7 +580,7 @@ export async function clearActivityRecordsForCurrentCompany() {
 }
 
 export async function resetDemoDataForCurrentCompany() {
-  requirePermission(canClearActivityRecords(getCurrentUser()));
+  requirePermission(canResetDemoData(getCurrentUser()));
   requirePermission(isDemoResetAvailable());
 
   try {

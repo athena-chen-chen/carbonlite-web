@@ -1,3 +1,4 @@
+import { escapeCsvValue } from '../utils/csv';
 import { DocumentScopeContext } from '../components/DocumentScopeContext';
 import { buildSourceReviewSummary } from '../reports/domain/buildSourceReviewSummary';
 import type { SpreadsheetReviewRowItem } from '../services/spreadsheetReviewRows';
@@ -242,7 +243,7 @@ export function MetricsSummaryPage() {
       setLastUpdated(new Date());
     } catch (err) {
       if (requestSequence === requestSequenceRef.current) {
-        setError('Unable to load calculation review. Please try again.');
+        setError('Unable to load calculation results. Please try again.');
       }
     } finally {
       if (inFlightRequestKeyRef.current === requestKey) {
@@ -335,22 +336,14 @@ export function MetricsSummaryPage() {
 
 //   URL.revokeObjectURL(url);
 // }
-function escapeCSV(value: unknown) {
-  const text = String(value ?? '');
-  if (text.includes(',') || text.includes('"') || text.includes('\n')) {
-    return `"${text.replace(/"/g, '""')}"`;
-  }
-  return text;
-}
-
 function handleDownloadCSV() {
   const totalsByFacility = summary?.totalsByFacility ?? [];
 
   const rows = [
-    ['Section', 'Metric Type', 'Facility', 'Unit', 'Total Value'],
+    ['Section', 'Metric type', 'Facility', 'Unit', 'Total value'],
 
     ...totalsByMetric.map((item: any) => [
-      'Calculation Summary',
+      'Calculation summary',
       item.metricType,
       '',
       item.unit,
@@ -367,7 +360,7 @@ function handleDownloadCSV() {
   ];
 
   const csv = rows
-    .map((row) => row.map(escapeCSV).join(','))
+    .map((row) => row.map((value: unknown, index: number) => escapeCsvValue(value, index === 4 ? 'number' : 'text')).join(','))
     .join('\n');
 
   const blob = new Blob([csv], {
@@ -378,7 +371,7 @@ function handleDownloadCSV() {
   const link = document.createElement('a');
 
   link.href = url;
-  link.download = `carbonlite-calculation-review-${new Date()
+  link.download = `carbonlite-calculation-results-${new Date()
     .toISOString()
     .slice(0, 10)}.csv`;
 
@@ -394,7 +387,7 @@ function handleDownloadPDF() {
   const doc = new jsPDF();
 
   doc.setFontSize(18);
-  doc.text('CarbonLite Calculation Review', 14, 20);
+  doc.text('CarbonLite Calculation results', 14, 20);
 
   doc.setFontSize(10);
   doc.text(`Generated: ${new Date().toLocaleDateString()}`, 14, 28);
@@ -402,9 +395,9 @@ function handleDownloadPDF() {
 
   autoTable(doc, {
     startY: 45,
-    head: [['Category', 'Metric Type', 'Unit', 'Total Value']],
+    head: [['Category', 'Metric type', 'Unit', 'Total value']],
     body: totalsByMetric.map((item: any) => [
-      item.category === 'calculated' ? 'Calculated Result' : 'Input Data',
+      item.category === 'calculated' ? 'Calculated result' : 'Input data',
       item.metricType,
       item.unit,
       item.totalValue,
@@ -413,7 +406,7 @@ function handleDownloadPDF() {
 
   autoTable(doc, {
     startY: (doc as any).lastAutoTable.finalY + 12,
-    head: [['Facility', 'Metric Type', 'Unit', 'Total Value']],
+    head: [['Facility', 'Metric type', 'Unit', 'Total value']],
     body: totalsByFacility.map((item: any) => [
       item.facilityId ?? 'Unassigned',
       item.metricType,
@@ -423,7 +416,7 @@ function handleDownloadPDF() {
   });
 
   doc.save(
-    `carbonlite-calculation-review-${new Date().toISOString().slice(0, 10)}.pdf`,
+    `carbonlite-calculation-results-${new Date().toISOString().slice(0, 10)}.pdf`,
   );
 }
   const totalsByMetric = buildMetricsSummaryTableRows({
@@ -453,9 +446,17 @@ function handleDownloadPDF() {
       data-testid={showPilotReviewerWelcome ? 'pilot-reviewer-welcome-panel' : undefined}
       style={{ padding: 24, maxWidth: 1100, margin: '0 auto' }}
     >
-      <PageHeader title="Calculation Review" headingRef={headingRef} />
+      <PageHeader title="Calculation results" headingRef={headingRef} />
+      {selectedDocumentIds.length === 0 || selectedRecordIds.length > 0 ? (
+        <Link to="/reports" state={selectedRecordIds.length ? {
+          reportScope: 'selectedRecords', selectedActivityRecordIds: selectedRecordIds,
+        } : undefined} style={{ display: 'inline-block', padding: '10px 16px', borderRadius: 8, background: '#047857', color: '#fff', fontWeight: 700, textDecoration: 'none', marginBottom: 20 }}>
+          Generate Report
+        </Link>
+      ) : null}
       {selectedDocumentIds.length > 0 && selectedRecordIds.length === 0 ? (
         <DocumentScopeContext selectedDocumentIds={selectedDocumentIds} importedRecordCount={activities.length}
+          sourceFileNames={(calculationDetails ?? []).flatMap((record) => record.sourceFileName ? [record.sourceFileName] : [])}
           sourceReview={buildSourceReviewSummary({ rows: sourceReviewRows, calculationDetails: calculationDetails ?? [] })}
           loading={!dateRangeReady || loading || lastUpdated === null} destination="report" />
       ) : null}
@@ -470,14 +471,14 @@ function handleDownloadPDF() {
 
       <CollapsibleSection
         id="inventory-boundary"
-        title="Inventory Boundary"
+        title="Inventory boundary"
         summary={inventoryBoundarySummary}
         expanded={isInventoryBoundaryExpanded}
         onToggle={() => setIsInventoryBoundaryExpanded((expanded) => !expanded)}
         style={inventoryBoundaryCardStyle}
         contentStyle={inventoryBoundaryGridStyle}
       >
-        <BoundaryField label="Organization / Workspace" value={inventoryBoundary.organizationWorkspace} />
+        <BoundaryField label="Organization / workspace" value={inventoryBoundary.organizationWorkspace} />
         {inventoryBoundary.industry ? (
           <BoundaryField label="Industry" value={inventoryBoundary.industry} />
         ) : null}
@@ -485,7 +486,7 @@ function handleDownloadPDF() {
           <BoundaryField label="Country" value={inventoryBoundary.country} />
         ) : null}
         {inventoryBoundary.provinceOrTerritory ? (
-          <BoundaryField label="Province / Territory" value={inventoryBoundary.provinceOrTerritory} />
+          <BoundaryField label="Province / territory" value={inventoryBoundary.provinceOrTerritory} />
         ) : null}
         {inventoryBoundary.city ? (
           <BoundaryField label="City" value={inventoryBoundary.city} />
@@ -509,7 +510,7 @@ function handleDownloadPDF() {
 
       <CollapsibleSection
         id="site-facility-breakdown"
-        title="Site / Facility Breakdown"
+        title="Site / facility breakdown"
         summary={
           siteFacilityBreakdownRows.length > 0
             ? `Organization total: ${formatEmissionsWithUnit(siteFacilityRollup.organizationTotalKgCO2e)} · ${siteFacilityBreakdownRows.length} site/facility ${siteFacilityBreakdownRows.length === 1 ? 'group' : 'groups'}`
@@ -527,7 +528,7 @@ function handleDownloadPDF() {
 
       <div style={filterCardStyle}>
         <div>
-          <label style={labelStyle}>Start Date</label>
+          <label style={labelStyle}>Start date</label>
           <input
             type="date"
             value={draftPeriodStart}
@@ -538,7 +539,7 @@ function handleDownloadPDF() {
         </div>
 
         <div>
-          <label style={labelStyle}>End Date</label>
+          <label style={labelStyle}>End date</label>
           <input
             type="date"
             value={draftPeriodEnd}
@@ -563,7 +564,7 @@ function handleDownloadPDF() {
       <div style={statusBarStyle}>
         <div style={statusTextStyle}>
           {isInitialLoading
-            ? 'Preparing calculation review...'
+            ? 'Preparing calculation results...'
             : isRefreshing
             ? 'Refreshing metrics...'
             : lastUpdated
@@ -613,7 +614,7 @@ function handleDownloadPDF() {
       </div>
       {isInitialLoading ? (
         <div role="status" aria-live="polite" style={loadingNoticeStyle}>
-          Preparing calculation review...
+          Preparing calculation results...
           {isSlowLoadingSummary ? (
             <div style={slowLoadingTextStyle}>
               Still loading — this may take a few seconds.
@@ -666,13 +667,13 @@ function SiteFacilityBreakdownTable({ rows }: { rows: SiteFacilityBreakdownRow[]
       <table style={siteFacilityTableStyle}>
         <thead>
           <tr>
-            <th style={siteFacilityThStyle}>Site / Facility</th>
+            <th style={siteFacilityThStyle}>Site / facility</th>
             <th style={siteFacilityThStyle}>Scope 1</th>
             <th style={siteFacilityThStyle}>Scope 2</th>
             <th style={siteFacilityThStyle}>Scope 3</th>
             <th style={siteFacilityThStyle}>Total</th>
-            <th style={siteFacilityThStyle}>Included Records</th>
-            <th style={siteFacilityThStyle}>Activity Type Breakdown</th>
+            <th style={siteFacilityThStyle}>Included records</th>
+            <th style={siteFacilityThStyle}>Activity type breakdown</th>
           </tr>
         </thead>
         <tbody>
@@ -713,15 +714,15 @@ function PilotReviewerWelcomePanel() {
       <p style={pilotReviewerPathLabelStyle}>Suggested review path:</p>
       <ol style={pilotReviewerListStyle}>
         <li>
-          <Link to="/data-records" style={pilotReviewerLinkStyle}>Data Records</Link>
+          <Link to="/data-records" style={pilotReviewerLinkStyle}>Data records</Link>
           <span style={pilotReviewerDescriptionStyle}> — review sample activity data and source-data issues</span>
         </li>
         <li>
-          <Link to="/conversion-factors" style={pilotReviewerLinkStyle}>Emission Factors (advanced)</Link>
+          <Link to="/conversion-factors" style={pilotReviewerLinkStyle}>Emission factors (advanced)</Link>
           <span style={pilotReviewerDescriptionStyle}> — review emission factor transparency and assumptions</span>
         </li>
         <li>
-          <Link to="/metrics-summary" style={pilotReviewerLinkStyle}>Calculation Review</Link>
+          <Link to="/metrics-summary" style={pilotReviewerLinkStyle}>Calculation results</Link>
           <span style={pilotReviewerDescriptionStyle}> — review totals, hotspots, and calculation trail</span>
         </li>
         <li>

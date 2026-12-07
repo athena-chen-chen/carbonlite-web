@@ -4,6 +4,7 @@ import type { CalculationQualitySummary, SourceReviewSummary } from '../domain/r
 import {
   CalculationQualitySection,
   FacilityBreakdownSection,
+  ScopeBreakdownSection,
   SourceDatasetReviewSection,
 } from './ReportPresentationSections';
 import type { ReportingReadinessAssessment } from '../../utils/reportingReadiness';
@@ -24,7 +25,7 @@ function readiness(): ReportingReadinessAssessment {
       },
       {
         code: 'SOURCE_REVIEW_COMPLETE',
-        label: 'Source data reviewed',
+        label: 'Source data assessed',
         workflowStageId: 'SOURCE_DATA',
         workflowStageLabel: 'Import',
         status: 'NEEDS_ATTENTION',
@@ -79,8 +80,8 @@ function sourceReview(overrides: Partial<SourceReviewSummary> = {}): SourceRevie
     availability: 'STRUCTURED_REVIEW_AVAILABLE',
     sourceType: 'SPREADSHEET',
     status: 'COMPLETE',
-    evidence: '5 source rows were reviewed.',
-    limitation: 'No unresolved source-review issues are currently recorded for this report scope.',
+    evidence: '5 source rows were assessed.',
+    limitation: 'No unresolved source-data issues are currently recorded for this report scope.',
     sourceFiles: ['review.xlsx'],
     totalRows: 5,
     readyCount: 5,
@@ -94,6 +95,30 @@ function sourceReview(overrides: Partial<SourceReviewSummary> = {}): SourceRevie
 }
 
 describe('report presentation sections', () => {
+  it('renders the canonical location-based Scope 2 label and market-based disclosure', () => {
+    render(
+      <ScopeBreakdownSection
+        data={{
+          totals: { 'Scope 1': 100, 'Scope 2': 547.5, 'Scope 3': 20, Unclassified: 0 },
+          scope2Accounting: {
+            accountingMethod: 'LOCATION_BASED',
+            accountingMethodLabel: 'Location-based',
+            scopeLabel: 'Scope 2 — Location-based',
+            marketBasedStatus: 'NOT_CALCULATED',
+            marketBasedDisclosure: 'Market-based Scope 2 not calculated.',
+          },
+        }}
+        unclassifiedCalculatedRecordCount={0}
+        expanded
+        onToggle={noop}
+      />,
+    );
+
+    expect(screen.getByText('Scope 2 — Location-based')).toBeInTheDocument();
+    expect(screen.getByText(/Market-based Scope 2 not calculated/)).toBeInTheDocument();
+    expect(screen.queryByText(/Market-based Scope 2.*0 kg/)).not.toBeInTheDocument();
+  });
+
   it('renders calculation quality from canonical quality and readiness data', () => {
     render(
       <CalculationQualitySection
@@ -126,7 +151,7 @@ describe('report presentation sections', () => {
       />,
     );
 
-    expect(screen.getByText('5 of 5 source rows resolved/imported · 0 require review')).toBeInTheDocument();
+    expect(screen.getByText('5 of 5 source rows resolved/imported · 0 need attention')).toBeInTheDocument();
     expect(screen.getAllByText('5').length).toBeGreaterThanOrEqual(2);
     expect(screen.getAllByText('0').length).toBeGreaterThanOrEqual(2);
     expect(screen.queryByText('Limited')).not.toBeInTheDocument();
@@ -150,9 +175,42 @@ describe('report presentation sections', () => {
       />,
     );
 
-    expect(screen.getByText('Document source lineage available; structured review counts limited')).toBeInTheDocument();
+    expect(screen.getByText('Document source lineage available; structured validation counts limited')).toBeInTheDocument();
     expect(screen.getAllByText('Limited').length).toBeGreaterThan(0);
     expect(screen.getByText(/Structured unresolved-source-row counts are not available/i)).toBeInTheDocument();
+  });
+
+  it('renders unsupported Alberta electricity as uncalculated Needs Review source data', () => {
+    render(
+      <SourceDatasetReviewSection
+        data={sourceReview({
+          status: 'NEEDS_ATTENTION',
+          totalRows: 1,
+          readyCount: 0,
+          resolvedCount: 0,
+          needsReviewCount: 1,
+          resolutionPercent: 0,
+          needsReviewRows: [{
+            id: 'unsupported-ab-electricity',
+            status: 'NEEDS_REVIEW',
+            activityType: 'ELECTRICITY',
+            quantity: 980,
+            unit: 'kWh',
+            jurisdictionCountry: 'Canada',
+            jurisdictionRegion: 'Alberta',
+            calculationStatus: 'MISSING_FACTOR',
+            issues: [{ code: 'MISSING_FACTOR', field: 'factor', message: 'No matching emission factor is available.' }],
+          }],
+        })}
+        expanded
+        onToggle={noop}
+      />,
+    );
+
+    expect(screen.getByText(/Not calculated: no approved corporate-inventory electricity factor/i)).toBeInTheDocument();
+    expect(screen.getByText(/Keep this row in Needs Review/i)).toBeInTheDocument();
+    expect(screen.queryByText(/0\.53/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/0 kg/i)).not.toBeInTheDocument();
   });
 
   it('renders canonical facility groups without applying facility fallback rules', () => {

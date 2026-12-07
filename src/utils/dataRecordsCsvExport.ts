@@ -1,6 +1,6 @@
 import { getActivityTypeLabel, getFactorDisplayName } from './activityType';
 import { formatDateOnly } from './dateOnly';
-import { escapeCsvValue } from './reportCsvExport';
+import { escapeCsvValue } from './csv';
 import {
   formatScopeClassification,
   resolveScopeClassification,
@@ -12,6 +12,11 @@ import {
 } from './terminology';
 import { normalizeUnitForDisplay } from './unitNormalization';
 import { getDisplayFactorVersion } from './reportCredibility';
+import {
+  getElectricityAccountingMethodLabel,
+  hasLocationBasedScope2Evidence,
+  LOCATION_BASED_SCOPE_2_LABEL,
+} from '../reports/domain/buildScope2Accounting';
 
 export type DataRecordCsvExportItem = {
   activityType?: string | null;
@@ -61,6 +66,7 @@ export const DATA_RECORDS_CSV_HEADERS = [
   'Province',
   'Site / Facility',
   'Scope',
+  'Accounting Method',
   'Emission Factor',
   'Factor Unit',
   'Factor Source Year',
@@ -91,13 +97,14 @@ const STATUS_LABELS: Record<string, string> = {
   TRACKED_ONLY: TERMINOLOGY.trackedMetric,
   TRACKED_METRIC: TERMINOLOGY.trackedMetric,
   REQUIRES_REVIEW: TERMINOLOGY.needsReview,
-  MISSING_FACTOR: 'Missing Factor',
-  MISSING_PROVINCE: 'Missing Province',
-  MISSING_JURISDICTION: 'Missing Province',
-  UNIT_MISMATCH: 'Unit Mismatch',
-  INVALID_UNIT: 'Unit Mismatch',
+  MISSING_FACTOR: 'No Applicable Factor',
+  FACTOR_NOT_APPROVED: 'No Approved Factor',
+  MISSING_PROVINCE: 'Province Needed',
+  MISSING_JURISDICTION: 'Province Needed',
+  UNIT_MISMATCH: 'Unit Needs Correction',
+  INVALID_UNIT: 'Unit Needs Correction',
   UNSUPPORTED_ACTIVITY: 'Unsupported Activity',
-  EXCLUDED: 'Excluded',
+  EXCLUDED: 'Not Included in Totals',
 };
 
 function normalizeStatus(value?: string | null) {
@@ -181,7 +188,11 @@ function formatScope(record: DataRecordCsvExportItem) {
     scopeOverride: record.scope,
   }).scope;
 
-  return formatScopeClassification(scope);
+  return hasLocationBasedScope2Evidence({
+    activityType: record.activityType,
+    factorName: record.matchedFactorName,
+    sourceDocument: record.matchedFactorSourceDocument,
+  }) ? LOCATION_BASED_SCOPE_2_LABEL : formatScopeClassification(scope);
 }
 
 function formatTreatment(record: DataRecordCsvExportItem) {
@@ -224,6 +235,13 @@ function buildDataRecordsCsvRows(records: DataRecordCsvExportItem[]): DataRecord
     Province: formatOptionalValue(record.jurisdictionRegion ?? record.province),
     'Site / Facility': formatSiteFacility(record),
     Scope: formatScope(record),
+    'Accounting Method': normalizeStatus(record.activityType) === 'ELECTRICITY'
+      ? getElectricityAccountingMethodLabel({
+          activityType: record.activityType,
+          factorName: record.matchedFactorName,
+          sourceDocument: record.matchedFactorSourceDocument,
+        })
+      : '',
     'Emission Factor': isTrackedMetricRecord(record)
       ? ''
       : formatOptionalValue(getFactorDisplayName(record.matchedFactorName)) ||
@@ -253,13 +271,22 @@ function buildDataRecordsCsvRows(records: DataRecordCsvExportItem[]): DataRecord
   }));
 }
 
+const NUMERIC_CSV_HEADERS = new Set<string>([
+  'Quantity', 'Factor Source Year', 'Calculated Emissions kgCO2e',
+]);
+
 export function buildDataRecordsCsv(records: DataRecordCsvExportItem[]) {
   const rows = buildDataRecordsCsvRows(records);
   return [
     DATA_RECORDS_CSV_HEADERS.join(','),
-    ...rows.map((row) =>
-      DATA_RECORDS_CSV_HEADERS.map((header) => escapeCsvValue(row[header])).join(','),
-    ),
+    ...rows.map((row, index) => {
+      // This column contains a factor name when present, otherwise a numeric value.
+      const hasFactorName = Boolean(formatOptionalValue(getFactorDisplayName(records[index].matchedFactorName)));
+      return DATA_RECORDS_CSV_HEADERS.map((header) => escapeCsvValue(row[header],
+        NUMERIC_CSV_HEADERS.has(header) || (header === 'Emission Factor' && !hasFactorName)
+          ? 'number' : 'text',
+      )).join(',');
+    }),
   ].join('\n');
 }
 

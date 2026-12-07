@@ -21,21 +21,32 @@ function renderLanding(authenticated = false) {
     </MemoryRouter>,
   );
 }
-const actions = ['Set Boundary', 'Add Data', 'Resolve Issues', 'Review Calculations', 'Generate Report'];
+const actions = ['Set Boundary', 'Add Data', 'Resolve Issues', 'Calculation Results', 'Generate Report'];
 
-it('offers Sign In and Request Pilot Access to public visitors', () => {
+it('offers crawlable Sign In and Request a Demo links to public visitors', () => {
   renderLanding();
   const header = within(screen.getByRole('banner'));
-  expect(header.getByRole('button', { name: 'Sign In' })).toBeInTheDocument();
-  expect(header.getByRole('button', { name: 'Request Pilot Access' })).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: /Dashboard|Open CarbonLite/ })).not.toBeInTheDocument();
+  expect(header.getByRole('link', { name: 'Sign In' })).toHaveAttribute('href', '/login');
+  expect(header.getByRole('link', { name: 'Request a Demo' })).toHaveAttribute('href', '/pilot');
+  expect(header.getByRole('link', { name: 'Free Calculator' })).toHaveAttribute('href', '/calculator');
+  expect(header.queryAllByRole('button')).toHaveLength(0);
+  expect(screen.queryByRole('link', { name: /Dashboard|Open CarbonLite/ })).not.toBeInTheDocument();
+  expect(screen.queryByText(/Request Pilot Access/)).not.toBeInTheDocument();
+});
+
+it('uses one customer-focused H1 and keyword-relevant audience headings', () => {
+  renderLanding();
+  expect(screen.getAllByRole('heading', { level: 1 }).map((heading) => heading.textContent)).toEqual([
+    'Carbon accounting software for Canadian SMEs and sustainability consultants',
+  ]);
+  expect(screen.getByText(/Scope 1 and Scope 2 totals/, { selector: 'p' })).toBeInTheDocument();
 });
 
 it('makes Open CarbonLite the authenticated entry action', () => {
   renderLanding(true);
   const header = within(screen.getByRole('banner'));
-  expect(header.getAllByRole('button')).toHaveLength(1);
-  expect(header.getByRole('button', { name: 'Open CarbonLite' })).toBeInTheDocument();
+  expect(header.getByRole('link', { name: 'Open CarbonLite' })).toHaveAttribute('href', '/upload');
+  expect(header.queryByRole('link', { name: /Dashboard|Sign In|Logout|Request a Demo/ })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /Dashboard|Sign In|Logout/ })).not.toBeInTheDocument();
   expect(screen.queryByText('Workspace: KACH CANADA LTD.')).not.toBeInTheDocument();
 });
@@ -43,11 +54,11 @@ it('makes Open CarbonLite the authenticated entry action', () => {
 it.each([false, true])('limits hero actions and copy when authenticated=%s', (authenticated) => {
   renderLanding(authenticated);
   const hero = screen.getByRole('region', { name: /Turn bills, invoices, and spreadsheets/ });
-  expect(within(hero).getAllByRole('button')).toHaveLength(1);
-  expect(within(hero).getAllByRole('link')).toHaveLength(1);
-  expect(within(hero).getByRole('button', { name: authenticated ? 'Open CarbonLite' : 'Request Pilot Access' })).toBeInTheDocument();
+  expect(within(hero).queryAllByRole('button')).toHaveLength(0);
+  expect(within(hero).getAllByRole('link')).toHaveLength(2);
+  expect(within(hero).getByRole('link', { name: authenticated ? 'Open CarbonLite' : 'Request a Demo' })).toHaveAttribute('href', authenticated ? '/upload' : '/pilot');
   expect(within(hero).getByRole('link', { name: 'Watch Demo' })).toHaveAttribute('href', '#demo-video');
-  expect(within(hero).getByText('Organize source data, resolve missing information, apply traceable emission factors, and prepare a review-ready emissions package.')).toBeInTheDocument();
+  expect(within(hero).getByText('Organize source data, resolve missing information, apply traceable emission factors, and prepare a review-ready emissions package with Scope 1 and Scope 2 totals.')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'See Sample Workflow' })).not.toBeInTheDocument();
 });
 
@@ -65,21 +76,22 @@ it('removes sample stats and prioritizes three outcomes and two audiences', () =
   expect(screen.queryByText(/18 extracted|4 documents|14 records|workflow status/)).not.toBeInTheDocument();
   expect(within(screen.getByRole('region', { name: 'Why CarbonLite' })).getAllByRole('article')).toHaveLength(3);
   const audience = within(screen.getByRole('region', { name: 'Who It’s For' }));
-  expect(audience.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual(['Canadian SMEs', 'Sustainability consultants']);
+  expect(audience.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual(['Carbon accounting for Canadian SMEs', 'Carbon accounting software for sustainability consultants']);
   expect(audience.getByText(/finance, operations, and reporting teams/)).toBeInTheDocument();
 });
 
 it('consolidates trust, outputs and pilot limitations without middle pilot sections', () => {
   renderLanding();
   const trust = within(screen.getByRole('region', { name: 'Review-ready Output' }));
-  for (const item of ['Source record', 'Emission factor', 'Jurisdiction & year', 'Calculation traceability', 'Executive Summary', 'Technical Review Package', 'CSV export']) {
+  for (const item of ['Source record', 'Emission factor', 'Jurisdiction & year', 'Calculation traceability', 'Executive Summary', 'Technical Emissions Report', 'Scope 1 and Scope 2 totals', 'CSV export']) {
     expect(trust.getByText(item)).toBeInTheDocument();
   }
   expect(trust.getByText('Pilot results require professional review before formal use.')).toBeInTheDocument();
   expect(screen.queryByText('Start with pilot access')).not.toBeInTheDocument();
   expect(screen.queryByText('Join the CarbonLite pilot')).not.toBeInTheDocument();
   // One header action, one hero action, one final action.
-  expect(screen.getAllByRole('button', { name: 'Request Pilot Access' })).toHaveLength(3);
+  expect(screen.getAllByRole('link', { name: 'Request a Demo' })).toHaveLength(3);
+  expect(within(screen.getByRole('region', { name: 'Try CarbonLite with your own source data' })).getByRole('link', { name: 'Try the free emissions calculator' })).toHaveAttribute('href', '/calculator');
 });
 
 it('keeps navigation anchors attached to existing homepage content', () => {
@@ -100,21 +112,21 @@ it('preserves the demo video and hero analytics event', async () => {
 
 it.each([
   { authenticated: false, name: 'Sign In', route: '/login' },
-  { authenticated: false, name: 'Request Pilot Access', route: '/pilot' },
+  { authenticated: false, name: 'Request a Demo', route: '/pilot' },
   { authenticated: true, name: 'Open CarbonLite', route: '/upload' },
 ])('keeps $name routing to $route', async ({ authenticated, name, route }) => {
   renderLanding(authenticated);
-  await userEvent.click(within(screen.getByRole('banner')).getByRole('button', { name }));
+  await userEvent.click(within(screen.getByRole('banner')).getByRole('link', { name }));
   expect(screen.getByLabelText('Current route')).toHaveTextContent(route);
 });
 
 it.each([false, true])('preserves hero and final destinations when authenticated=%s', async (authenticated) => {
   renderLanding(authenticated);
   const route = authenticated ? '/upload' : '/pilot';
-  const name = authenticated ? 'Open CarbonLite' : 'Request Pilot Access';
-  await userEvent.click(within(screen.getByRole('region', { name: /Turn bills, invoices/ })).getByRole('button', { name }));
+  const name = authenticated ? 'Open CarbonLite' : 'Request a Demo';
+  await userEvent.click(within(screen.getByRole('region', { name: /Turn bills, invoices/ })).getByRole('link', { name }));
   expect(screen.getByLabelText('Current route')).toHaveTextContent(route);
-  await userEvent.click(within(screen.getByRole('region', { name: 'Try CarbonLite with your own source data' })).getByRole('button', { name }));
+  await userEvent.click(within(screen.getByRole('region', { name: 'Try CarbonLite with your own source data' })).getByRole('link', { name }));
   expect(screen.getByLabelText('Current route')).toHaveTextContent(route);
 });
 

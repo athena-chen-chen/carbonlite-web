@@ -1,4 +1,4 @@
-import type { FactorProvenanceSnapshot } from './factorGovernance';
+import { isInventoryFactorEligible, type FactorProvenanceSnapshot } from './factorGovernance';
 import type { CalculationAuditDetail } from '../services/metrics';
 import { formatEmissionsUnit } from './numberFormatting';
 import { getActivityTypeLabel, getFactorDisplayName, normalizeActivityType } from './activityType';
@@ -7,8 +7,38 @@ import { formatCredibilityLabel } from './factorCredibility';
 export const ELECTRICITY_PILOT_ASSUMPTION =
   'Pilot-stage default electricity factor. Uses jurisdiction-specific electricity factor and latest available prior-year factor where no reporting-year factor exists. Replace with reviewed official factor before formal reporting.';
 
+export const EXACT_YEAR_ELECTRICITY_ASSUMPTION =
+  'Jurisdiction-specific electricity factor matched to the activity year; no prior-year fallback was used.';
+
+export const PRIOR_YEAR_ELECTRICITY_ASSUMPTION =
+  'Jurisdiction-specific electricity factor from the latest available prior year was used because no exact activity-year factor was available.';
+
+export const REFERENCE_ONLY_RESTRICTION =
+  'Reference-only factor; not eligible for corporate-inventory calculation.';
+
 export const SCOPE_3_PILOT_ASSUMPTION =
   'Pilot-stage Scope 3 estimate. Scope 3 calculations can vary by methodology, boundary, and factor source. Consultant review recommended before official reporting.';
+
+export type ReportFactorGovernanceClassification =
+  | 'CALCULATION_ELIGIBLE'
+  | 'PILOT_STAGE'
+  | 'NEEDS_REVIEW';
+
+type ReportFactorGovernanceInput = {
+  factorId?: string | null;
+  activityType?: string | null;
+  jurisdiction?: string | null;
+  inputUnit?: string | null;
+  resultUnit?: string | null;
+  factorVersion?: string | null;
+  factorSet?: string | null;
+  sourceAuthority?: string | null;
+  sourceDocument?: string | null;
+  verified?: boolean | null;
+  factorStatus?: string | null;
+  verificationStatus?: string | null;
+  factorProvenance?: FactorProvenanceSnapshot | null;
+};
 
 const SCOPE_3_ACTIVITY_TYPES = new Set([
   'AIR_TRAVEL',
@@ -160,16 +190,50 @@ function isElectricityActivity(activityType?: string | null) {
 }
 
 export function formatReportAssumptions(input: {
+  factorId?: string | null;
   activityType?: string | null;
   assumptions?: string | null;
   factorType?: string | null;
+  jurisdiction?: string | null;
+  inputUnit?: string | null;
+  resultUnit?: string | null;
+  factorVersion?: string | null;
+  factorSet?: string | null;
   sourceAuthority?: string | null;
   sourceDocument?: string | null;
+  factorYear?: number | null;
+  sourceYear?: number | null;
+  effectiveYear?: number | null;
+  reportingYear?: number | null;
+  verified?: boolean | null;
+  factorStatus?: string | null;
+  verificationStatus?: string | null;
+  factorSelectionReason?: string | null;
+  factorSelectionExplanation?: string | null;
+  factorProvenance?: FactorProvenanceSnapshot | null;
 }) {
   const direct = cleanText(input.assumptions);
-  if (direct && !/^none documented$/i.test(direct)) return direct;
+
+  if (isReferenceOnlyFactor(input)) {
+    const methodologyAssumption = direct &&
+      !/^none documented$/i.test(direct) &&
+      !isLegacyElectricityPilotAssumption(direct)
+      ? direct
+      : '';
+    return methodologyAssumption
+      ? `${REFERENCE_ONLY_RESTRICTION} Methodology assumption: ${methodologyAssumption}`
+      : REFERENCE_ONLY_RESTRICTION;
+  }
+
+  const hasDirectAssumption = direct && !/^none documented$/i.test(direct);
+  if (hasDirectAssumption && !isLegacyElectricityPilotAssumption(direct)) return direct;
 
   if (isElectricityActivity(input.activityType)) {
+    if (isExplicitPriorYearMatch(input)) return PRIOR_YEAR_ELECTRICITY_ASSUMPTION;
+    if (classifyReportFactorGovernance(input) === 'CALCULATION_ELIGIBLE' && isExactActivityYearMatch(input)) {
+      return EXACT_YEAR_ELECTRICITY_ASSUMPTION;
+    }
+    if (hasDirectAssumption) return direct;
     return ELECTRICITY_PILOT_ASSUMPTION;
   }
 
@@ -183,6 +247,116 @@ export function formatReportAssumptions(input: {
   }
 
   return 'Assumption not documented. Review recommended before formal reporting.';
+}
+
+function isLegacyElectricityPilotAssumption(value: string) {
+  const normalized = cleanText(value).replace(/\s+/g, ' ').toLowerCase();
+  return normalized === ELECTRICITY_PILOT_ASSUMPTION.toLowerCase() || (
+    normalized.includes('pilot-stage default electricity factor') &&
+    normalized.includes('prior-year factor') &&
+    normalized.includes('replace with reviewed official factor')
+  );
+}
+
+function getGovernanceApplicability(input: { factorProvenance?: FactorProvenanceSnapshot | null }) {
+  return normalizeStatus(input.factorProvenance?.applicability);
+}
+
+function isReferenceOnlyFactor(input: { factorProvenance?: FactorProvenanceSnapshot | null; factorStatus?: string | null }) {
+  return getGovernanceApplicability(input) === 'REFERENCE_ONLY' || normalizeStatus(input.factorStatus) === 'REFERENCE_ONLY';
+}
+
+export function classifyReportFactorGovernance(
+  input: ReportFactorGovernanceInput,
+): ReportFactorGovernanceClassification {
+  const provenance = input.factorProvenance;
+  const lifecycle = normalizeStatus(
+    input.factorStatus ?? provenance?.factorStatus ?? provenance?.status,
+  );
+  const verification = normalizeStatus(
+    input.verificationStatus ?? provenance?.verificationStatus,
+  );
+  const explicitlyPilotStage = /(?:^|_)(?:PILOT|DEMO|DRAFT|PLACEHOLDER)(?:_|$)/
+    .test(`${lifecycle}_${verification}`);
+
+  if (!provenance) return explicitlyPilotStage ? 'PILOT_STAGE' : 'NEEDS_REVIEW';
+
+  const explicitEligibility = [
+    provenance.isCalculationEligible,
+    provenance.calculationEligible,
+    provenance.isUsableForCalculation,
+    provenance.usableForCalculation,
+  ];
+  // Production backends (ea56547) do not write eligibility flags into the provenance
+  // snapshot; like the backend's own inventory rule, only an explicit false excludes.
+  const hasCompleteGovernance = Boolean(
+    provenance.applicability &&
+    provenance.emissionBasis &&
+    lifecycle &&
+    verification &&
+    !explicitEligibility.some((value) => value === false),
+  );
+  if (!hasCompleteGovernance) return explicitlyPilotStage ? 'PILOT_STAGE' : 'NEEDS_REVIEW';
+
+  const eligible = isInventoryFactorEligible({
+    ...provenance,
+    factorId: input.factorId ?? provenance.factorId,
+    activityType: input.activityType,
+    jurisdiction: input.jurisdiction,
+    inputUnit: input.inputUnit,
+    resultUnit: input.resultUnit,
+    factorVersion: input.factorVersion ?? provenance.factorVersion,
+    factorSet: input.factorSet,
+    sourceAuthority: input.sourceAuthority ?? provenance.sourceAuthority,
+    sourceDocument: input.sourceDocument ?? provenance.sourceDocument,
+    sourceVersion: provenance.sourceVersion,
+    methodologyProvenance: provenance.methodologyProvenance,
+    verified: input.verified,
+    factorStatus: input.factorStatus ?? provenance.factorStatus ?? provenance.status,
+    verificationStatus: input.verificationStatus ?? provenance.verificationStatus,
+  });
+  if (eligible) return 'CALCULATION_ELIGIBLE';
+  return explicitlyPilotStage ? 'PILOT_STAGE' : 'NEEDS_REVIEW';
+}
+
+export function reportFactorNeedsReview(input: ReportFactorGovernanceInput) {
+  return classifyReportFactorGovernance(input) !== 'CALCULATION_ELIGIBLE';
+}
+
+export function isReportFactorPilotStage(input: ReportFactorGovernanceInput) {
+  return classifyReportFactorGovernance(input) === 'PILOT_STAGE';
+}
+
+function factorYearForReport(input: { factorYear?: number | null; effectiveYear?: number | null; sourceYear?: number | null }) {
+  return Number(input.factorYear ?? input.effectiveYear ?? input.sourceYear);
+}
+
+function isExplicitPriorYearMatch(input: {
+  factorYear?: number | null;
+  effectiveYear?: number | null;
+  sourceYear?: number | null;
+  reportingYear?: number | null;
+  factorSelectionReason?: string | null;
+  factorSelectionExplanation?: string | null;
+}) {
+  const factorYear = factorYearForReport(input);
+  const reportingYear = Number(input.reportingYear);
+  return normalizeStatus(input.factorSelectionReason).includes('PRIOR_YEAR') ||
+    (Number.isFinite(factorYear) && Number.isFinite(reportingYear) && factorYear > 0 && factorYear < reportingYear) ||
+    /prior[-\s]?year|nearest available|no exact.*year|latest available/i.test(cleanText(input.factorSelectionExplanation));
+}
+
+function isExactActivityYearMatch(input: {
+  factorYear?: number | null;
+  effectiveYear?: number | null;
+  sourceYear?: number | null;
+  reportingYear?: number | null;
+  factorSelectionReason?: string | null;
+}) {
+  if (normalizeStatus(input.factorSelectionReason).includes('EXACT')) return true;
+  const factorYear = factorYearForReport(input);
+  const reportingYear = Number(input.reportingYear);
+  return Number.isFinite(factorYear) && Number.isFinite(reportingYear) && factorYear > 0 && factorYear === reportingYear;
 }
 
 export function formatReportVerification(input: {
@@ -449,7 +623,7 @@ export function formatReportSourceReference(input: {
     return 'Source file unavailable';
   }
 
-  return 'Source review required';
+  return 'Source information needed';
 }
 
 export function getDisplaySourceLabel(input: {
@@ -462,7 +636,7 @@ export function getDisplaySourceLabel(input: {
   const reference = formatReportSourceReference(input);
 
   if (sourceType === 'Manual Entry') return 'Manual Entry';
-  if (reference && !/^source (file unavailable|review required)$/i.test(reference)) {
+  if (reference && !/^source (file unavailable|review required|information needed)$/i.test(reference)) {
     return `${reference} · ${sourceType}`;
   }
   if (sourceFile) return `${sourceFile} · ${sourceType}`;
@@ -502,6 +676,12 @@ export function formatTraceabilityReviewNote(detail: CalculationAuditDetail) {
   const shouldMentionPriorYear = usedPriorYear || explanationMentionsPriorYear;
 
   if (matchingStatus === 'MISSING_FACTOR' || detail.status === 'MISSING_FACTOR') {
+    if (
+      isElectricityActivity(detail.activityType) &&
+      /^(alberta|ab)$/i.test(cleanText(detail.jurisdictionRegion))
+    ) {
+      return 'Not calculated: no approved corporate-inventory electricity factor is available for Alberta. Reference-only factors are not eligible.';
+    }
     return 'Factor required before inclusion.';
   }
 
@@ -511,6 +691,13 @@ export function formatTraceabilityReviewNote(detail: CalculationAuditDetail) {
 
   if (detail.status === 'INVALID_UNIT' || calculationStatus === 'INVALID_UNIT') {
     return 'Unit must match an available factor before inclusion.';
+  }
+
+  if (isReferenceOnlyFactor({
+    factorProvenance: detail.factorProvenance,
+    factorStatus: detail.factorStatus,
+  })) {
+    return 'Reference-only factor is not eligible for corporate-inventory calculation.';
   }
 
   if (usedGenericJurisdiction && shouldMentionPriorYear) {
@@ -524,17 +711,29 @@ export function formatTraceabilityReviewNote(detail: CalculationAuditDetail) {
     return 'Pilot-stage Scope 3 estimate; consultant review recommended before formal reporting.';
   }
 
-  const verification = formatReportVerification({
-    activityType: detail.activityType,
-    verified: detail.factorVerified,
-    factorStatus: detail.factorStatus,
-    verificationStatus: detail.factorVerificationStatus,
-  });
-  if (/review|unverified|pilot|draft/i.test(verification)) {
+  if (factorSourceNeedsReview(detail)) {
     return 'Review factor source before formal reporting.';
   }
 
   return 'Calculated with matched factor.';
+}
+
+function factorSourceNeedsReview(detail: CalculationAuditDetail) {
+  return reportFactorNeedsReview({
+    factorId: detail.factorId,
+    activityType: detail.activityType,
+    jurisdiction: detail.jurisdiction,
+    inputUnit: detail.factorInputUnit ?? detail.activityUnit,
+    resultUnit: detail.factorResultUnit,
+    factorVersion: detail.factorVersion,
+    factorSet: detail.factorSet,
+    sourceAuthority: detail.sourceAuthority ?? detail.factorSource,
+    sourceDocument: detail.sourceDocument,
+    verified: detail.factorVerified,
+    factorStatus: detail.factorStatus,
+    verificationStatus: detail.factorVerificationStatus,
+    factorProvenance: detail.factorProvenance,
+  });
 }
 
 export function buildSourceEvidenceNote(input: {
@@ -584,5 +783,5 @@ export function buildSourceEvidenceNote(input: {
     return 'Submitted unit does not match available factor units.';
   }
 
-  return 'Review this record before calculation.';
+  return 'Correct this record before calculation.';
 }
