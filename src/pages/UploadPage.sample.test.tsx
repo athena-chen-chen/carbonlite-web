@@ -542,6 +542,94 @@ describe('UploadPage sample workflow', () => {
     )).toBeInTheDocument();
   });
 
+  describe('Check AI availability', () => {
+    const notConfigured = {
+      enabled: false, status: 'NOT_CONFIGURED', provider: 'OPENAI', processingScope: 'DOCUMENT_EXTRACTION',
+      effectiveAt: null, expiresAt: null, withdrawnAt: null,
+    } as const;
+
+    function deferred<T>() {
+      let resolve!: (value: T) => void;
+      let reject!: (reason?: unknown) => void;
+      const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+      return { promise, resolve, reject };
+    }
+
+    it('shows why AI is unavailable and who can change it', async () => {
+      vi.mocked(getOrganizationAiStatus).mockResolvedValue(notConfigured);
+      render(<MemoryRouter><UploadPage /></MemoryRouter>);
+
+      const notice = await screen.findByRole('status', { name: /AI document extraction is not enabled/ });
+      expect(within(notice).getByText(
+        'AI extraction has not been set up for this organization. Contact your CarbonLite administrator.',
+      )).toBeInTheDocument();
+    });
+
+    it('points platform administrators to the admin screen', async () => {
+      localStorage.setItem('currentUser', JSON.stringify({
+        email: 'platform@example.com', role: 'ADMIN', platformRole: 'ADMIN', accountType: 'CUSTOMER', organizationId: 'org-1',
+      }));
+      vi.mocked(getOrganizationAiStatus).mockResolvedValue(notConfigured);
+      render(<MemoryRouter><UploadPage /></MemoryRouter>);
+
+      expect(await screen.findByText(
+        'AI extraction has not been set up for this organization. Platform administrators can review it under Admin → Pilot reviewers.',
+      )).toBeInTheDocument();
+    });
+
+    it('shows progress while checking and confirms when the answer is unchanged', async () => {
+      vi.mocked(getOrganizationAiStatus).mockResolvedValueOnce(notConfigured);
+      render(<MemoryRouter><UploadPage /></MemoryRouter>);
+      const check = await screen.findByRole('button', { name: 'Check AI availability' });
+
+      const pending = deferred<typeof notConfigured>();
+      vi.mocked(getOrganizationAiStatus).mockReturnValueOnce(pending.promise as any);
+      await userEvent.click(check);
+
+      const busy = screen.getByRole('button', { name: 'Checking…' });
+      expect(busy).toBeDisabled();
+      expect(busy).toHaveAttribute('aria-busy', 'true');
+      expect(getOrganizationAiStatus).toHaveBeenCalledTimes(2);
+
+      await act(async () => { pending.resolve(notConfigured); });
+
+      expect(await screen.findByText(/^Checked at .+\. Still not available\.$/)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Check AI availability' })).toBeEnabled();
+      expect(screen.getByText('AI document extraction is not enabled for this organization.')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Extract data' })).toBeDisabled();
+    });
+
+    it('enables extraction and says so when the re-check finds an active authorization', async () => {
+      vi.mocked(getOrganizationAiStatus)
+        .mockResolvedValueOnce(notConfigured)
+        .mockResolvedValueOnce({
+          ...notConfigured, enabled: true, status: 'ENABLED', effectiveAt: '2026-11-11T00:00:00.000Z',
+        });
+      render(<MemoryRouter><UploadPage /></MemoryRouter>);
+      await userEvent.click(await screen.findByRole('button', { name: 'Check AI availability' }));
+
+      expect(await screen.findByText('AI document extraction is now available for this organization.')).toBeInTheDocument();
+      expect(screen.queryByText('AI document extraction is not enabled for this organization.')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Check AI availability' })).not.toBeInTheDocument();
+      const fileInput = document.getElementById('document-upload-input') as HTMLInputElement;
+      await userEvent.upload(fileInput, new File(['pdf'], 'synthetic.pdf', { type: 'application/pdf' }));
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Extract data' })).toBeEnabled());
+    });
+
+    it('fails closed and says the check did not complete', async () => {
+      vi.mocked(getOrganizationAiStatus)
+        .mockResolvedValueOnce(notConfigured)
+        .mockRejectedValueOnce(new ApiError(0, 'unused', null, 'REQUEST_FAILED', 'network down'));
+      render(<MemoryRouter><UploadPage /></MemoryRouter>);
+      await userEvent.click(await screen.findByRole('button', { name: 'Check AI availability' }));
+
+      expect(await screen.findByText(/^Checked at .+\. The check did not complete\.$/)).toBeInTheDocument();
+      expect(screen.getByText('AI authorization could not be checked. Check your connection and try again.')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Extract data' })).toBeDisabled();
+      expect(screen.queryByText(/network down/)).not.toBeInTheDocument();
+    });
+  });
+
   it('uploads a customer document without calling extraction when AI is disabled', async () => {
     vi.mocked(getOrganizationAiStatus).mockResolvedValue({
       enabled: false,

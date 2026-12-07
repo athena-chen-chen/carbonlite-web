@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../../../services/api';
-import { getAiUnavailableMessage, getExtractionIssue } from './extractionAvailability';
+import { getAiUnavailableDetail, getAiUnavailableMessage, getExtractionIssue } from './extractionAvailability';
 
 describe('document extraction feedback', () => {
   it.each([
@@ -38,6 +38,66 @@ describe('document extraction feedback', () => {
     expect(getAiUnavailableMessage({ ...base, enabled: false, status: 'WITHDRAWN', withdrawnAt: '2026-12-01T00:00:00Z' })).toContain('was withdrawn');
     expect(getAiUnavailableMessage({ ...base, enabled: false, status: 'DISABLED' })).toContain('is not enabled');
     expect(getAiUnavailableMessage({ ...base, enabled: false, status: 'NOT_CONFIGURED' })).toContain('is not enabled');
+  });
+
+  it('does not call a recorded but inactive authorization "not enabled"', () => {
+    const recorded = {
+      enabled: false, status: 'ENABLED', provider: 'OPENAI', processingScope: 'DOCUMENT_EXTRACTION',
+      effectiveAt: '2000-01-01T00:00:00Z', expiresAt: null, withdrawnAt: null,
+    } as const;
+    expect(getAiUnavailableMessage(recorded)).toBe('AI document extraction is not active for this organization yet.');
+    expect(getAiUnavailableMessage({ ...recorded, effectiveAt: '2999-01-01T00:00:00Z' }))
+      .toBe('AI document extraction is not active for this organization yet.');
+  });
+
+  describe('reason and next step', () => {
+    const base = { provider: 'OPENAI', processingScope: 'DOCUMENT_EXTRACTION', effectiveAt: null, expiresAt: null, withdrawnAt: null } as const;
+    const customer = { platformAdmin: false };
+    const admin = { platformAdmin: true };
+
+    it('explains a missing authorization and who can set it up', () => {
+      const status = { ...base, enabled: false, status: 'NOT_CONFIGURED' } as const;
+      expect(getAiUnavailableDetail(status, customer)).toBe(
+        'AI extraction has not been set up for this organization. Contact your CarbonLite administrator.',
+      );
+      expect(getAiUnavailableDetail(status, admin)).toBe(
+        'AI extraction has not been set up for this organization. Platform administrators can review it under Admin → Pilot reviewers.',
+      );
+    });
+
+    it('explains a disabled authorization', () => {
+      expect(getAiUnavailableDetail({ ...base, enabled: false, status: 'DISABLED' }, customer)).toBe(
+        'AI extraction is turned off for this organization. Contact your CarbonLite administrator.',
+      );
+    });
+
+    it('gives the effective date of an authorization that has not started', () => {
+      const detail = getAiUnavailableDetail({
+        ...base, enabled: false, status: 'ENABLED', effectiveAt: '2999-03-04T12:00:00Z',
+      }, customer);
+      expect(detail).toMatch(/^The recorded authorization takes effect on .*2999.*\. Contact your CarbonLite administrator\.$/);
+    });
+
+    it('explains a recorded authorization that the backend does not accept yet', () => {
+      expect(getAiUnavailableDetail({
+        ...base, enabled: false, status: 'ENABLED', effectiveAt: '2000-01-01T00:00:00Z',
+      }, admin)).toBe(
+        'An authorization is recorded, but it is not active. The organization must be an active customer with a complete authorization. Platform administrators can review it under Admin → Pilot reviewers.',
+      );
+    });
+
+    it('asks for a new authorization after withdrawal or expiry', () => {
+      expect(getAiUnavailableDetail({ ...base, enabled: false, status: 'WITHDRAWN', withdrawnAt: '2026-12-01T00:00:00Z' }, customer))
+        .toBe('A new authorization is needed before documents can be extracted. Contact your CarbonLite administrator.');
+      expect(getAiUnavailableDetail({
+        ...base, enabled: false, status: 'ENABLED', effectiveAt: '2000-01-01T00:00:00Z', expiresAt: '2001-01-01T00:00:00Z',
+      }, customer)).toBe('A new authorization is needed before documents can be extracted. Contact your CarbonLite administrator.');
+    });
+
+    it('adds nothing when the status could not be read or AI is available', () => {
+      expect(getAiUnavailableDetail(null, customer)).toBeNull();
+      expect(getAiUnavailableDetail({ ...base, enabled: true, status: 'ENABLED', effectiveAt: '2000-01-01T00:00:00Z' }, customer)).toBeNull();
+    });
   });
 
   it('distinguishes an expired grant from a status lookup failure', () => {
