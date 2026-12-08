@@ -566,8 +566,15 @@ describe('UploadPage sample workflow', () => {
       render(<MemoryRouter><UploadPage /></MemoryRouter>);
 
       const card = await screen.findByRole('region', { name: 'Turn on AI document extraction for Legacy Org' });
-      expect(within(card).getByText('Upload only synthetic or test documents')).toBeInTheDocument();
-      expect(within(card).getByText(/sends the content of documents you choose to OpenAI/)).toBeInTheDocument();
+      expect(within(card).getByText('Synthetic or test documents only.')).toBeInTheDocument();
+      expect(card).toHaveTextContent(/sends the whole document you selected .* to OpenAI/);
+      expect(card).toHaveTextContent("CarbonLite sends each request with OpenAI's storage option turned off.");
+      expect(card).toHaveTextContent('OpenAI may still keep request data for a limited time under its own API data policies.');
+      expect(card).toHaveTextContent('Legacy Org can make up to 20 AI extraction attempts in each 30-day period and up to 5 per day, one at a time, for files up to 10 MiB.');
+      expect(card).toHaveTextContent('Every attempt counts, including attempts that fail and retries of the same document.');
+      expect(card).toHaveTextContent('each spreadsheet import is limited to 500 rows');
+      expect(card).not.toHaveTextContent(/train|zero retention|30 days to|in Canada\b/i);
+      expect(within(card).getByRole('link', { name: 'carbonliteai@gmail.com' })).toHaveAttribute('href', 'mailto:carbonliteai@gmail.com');
       expect(within(card).getByRole('button', { name: 'Turn on AI extraction' })).toBeDisabled();
       expect(screen.queryByRole('button', { name: 'Check AI availability' })).not.toBeInTheDocument();
       expect(screen.queryByText('AI document extraction is not enabled for this organization.')).not.toBeInTheDocument();
@@ -580,7 +587,7 @@ describe('UploadPage sample workflow', () => {
       vi.mocked(acceptLegacyAiConsent).mockResolvedValue(legacyEnabled);
       render(<MemoryRouter><UploadPage /></MemoryRouter>);
 
-      await userEvent.click(await screen.findByRole('checkbox', { name: /I confirm I am allowed to turn this on for Legacy Org/ }));
+      await userEvent.click(await screen.findByRole('checkbox', { name: /I am allowed to turn this on for Legacy Org/ }));
       await userEvent.click(screen.getByRole('button', { name: 'Turn on AI extraction' }));
 
       expect(acceptLegacyAiConsent).toHaveBeenCalledTimes(1);
@@ -597,7 +604,7 @@ describe('UploadPage sample workflow', () => {
       vi.mocked(acceptLegacyAiConsent).mockRejectedValue(new Error('403'));
       render(<MemoryRouter><UploadPage /></MemoryRouter>);
 
-      await userEvent.click(await screen.findByRole('checkbox', { name: /I confirm/ }));
+      await userEvent.click(await screen.findByRole('checkbox', { name: /I am allowed to turn this on/ }));
       await userEvent.click(screen.getByRole('button', { name: 'Turn on AI extraction' }));
 
       expect(await screen.findByRole('alert')).toHaveTextContent('AI extraction could not be turned on. Nothing was sent to the AI provider.');
