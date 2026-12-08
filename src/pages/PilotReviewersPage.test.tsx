@@ -531,6 +531,41 @@ describe('PilotReviewersPage', () => {
     });
   });
 
+  it('shows the basis and legacy entitlement of an organization AI authorization', async () => {
+    const legacyPreflight: CustomerPreflightResponse = {
+      ...activeCustomerPreflight,
+      organization: {
+        ...activeCustomerPreflight.organization!,
+        customerStatus: 'PENDING',
+        aiAuthorization: {
+          status: 'ENABLED',
+          provider: 'OPENAI',
+          processingScope: 'DOCUMENT_EXTRACTION',
+          consentVersion: 'legacy-ai-synthetic-v1',
+          effectiveAt: '2026-12-08T12:00:00.000Z',
+          expiresAt: null,
+          withdrawnAt: null,
+          basis: 'LEGACY_SELF_SERVICE',
+        },
+        legacyAiEntitlement: {
+          policyVersion: 'legacy-ai-v1',
+          cutoffAt: '2026-11-12T00:00:00.000Z',
+          revokedAt: null,
+        },
+      },
+    };
+    vi.mocked(getCustomerPreflight).mockResolvedValueOnce(legacyPreflight);
+
+    render(<PilotReviewersPage />);
+    await userEvent.type(screen.getByLabelText(/preflight email/i), 'customer@example.com');
+    await userEvent.click(screen.getByRole('button', { name: /run preflight/i }));
+    const panel = await screen.findByRole('region', { name: 'Organization AI authorization' });
+
+    expect(within(panel).getByText('Legacy self-service consent')).toBeInTheDocument();
+    expect(within(panel).getByText('Active')).toBeInTheDocument();
+    expect(within(panel).getByRole('button', { name: 'Withdraw AI authorization' })).toBeInTheDocument();
+  });
+
   it('withdraws only the current preflight organization AI authorization', async () => {
     const authorizedPreflight: CustomerPreflightResponse = {
       ...activeCustomerPreflight,

@@ -34,7 +34,7 @@ import {
 } from '../services/activityData';
 import { getAllConversionFactors } from '../services/conversionFactors';
 import { trackActivityEvent } from '../services/activityEvents';
-import { getOrganizationAiStatus } from '../services/aiAuthorization';
+import { acceptLegacyAiConsent, getOrganizationAiStatus } from '../services/aiAuthorization';
 
 function LocationProbe() {
   const location = useLocation();
@@ -249,6 +249,7 @@ vi.mock('../services/conversionFactors', () => ({
 
 vi.mock('../services/aiAuthorization', () => ({
   getOrganizationAiStatus: vi.fn(),
+  acceptLegacyAiConsent: vi.fn(),
 }));
 
 const approvedFactorMetadata = {
@@ -540,6 +541,99 @@ describe('UploadPage sample workflow', () => {
     expect(screen.getByText(
       'Use synthetic or test data only. Do not upload real client, employee, customer, or confidential business data during this pilot.',
     )).toBeInTheDocument();
+  });
+
+  describe('Legacy AI consent', () => {
+    const legacyEligible = {
+      enabled: false, status: 'NOT_CONFIGURED', provider: 'OPENAI', processingScope: 'DOCUMENT_EXTRACTION',
+      effectiveAt: null, expiresAt: null, withdrawnAt: null, basis: null, legacyConsentAvailable: true,
+    } as const;
+    const legacyEnabled = {
+      ...legacyEligible, enabled: true, status: 'ENABLED', basis: 'LEGACY_SELF_SERVICE',
+      effectiveAt: '2026-12-08T12:00:00.000Z', legacyConsentAvailable: false,
+    } as const;
+
+    beforeEach(() => {
+      vi.mocked(acceptLegacyAiConsent).mockReset();
+      localStorage.setItem('currentUser', JSON.stringify({
+        email: 'legacy@example.com', role: 'USER', accountType: 'CUSTOMER',
+        organizationId: 'org-1', organizationName: 'Legacy Org',
+      }));
+    });
+
+    it('offers a synthetic-only consent instead of the unavailable notice', async () => {
+      vi.mocked(getOrganizationAiStatus).mockResolvedValue(legacyEligible);
+      render(<MemoryRouter><UploadPage /></MemoryRouter>);
+
+      const card = await screen.findByRole('region', { name: 'Turn on AI document extraction for Legacy Org' });
+      expect(within(card).getByText('Upload only synthetic or test documents')).toBeInTheDocument();
+      expect(within(card).getByText(/sends the content of documents you choose to OpenAI/)).toBeInTheDocument();
+      expect(within(card).getByRole('button', { name: 'Turn on AI extraction' })).toBeDisabled();
+      expect(screen.queryByRole('button', { name: 'Check AI availability' })).not.toBeInTheDocument();
+      expect(screen.queryByText('AI document extraction is not enabled for this organization.')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Extract data' })).toBeDisabled();
+      expect(acceptLegacyAiConsent).not.toHaveBeenCalled();
+    });
+
+    it('turns AI on after consent and enables extraction without a manual check', async () => {
+      vi.mocked(getOrganizationAiStatus).mockResolvedValue(legacyEligible);
+      vi.mocked(acceptLegacyAiConsent).mockResolvedValue(legacyEnabled);
+      render(<MemoryRouter><UploadPage /></MemoryRouter>);
+
+      await userEvent.click(await screen.findByRole('checkbox', { name: /I confirm I am allowed to turn this on for Legacy Org/ }));
+      await userEvent.click(screen.getByRole('button', { name: 'Turn on AI extraction' }));
+
+      expect(acceptLegacyAiConsent).toHaveBeenCalledTimes(1);
+      expect(await screen.findByText('AI document extraction is now on for this organization. Upload synthetic or test documents only.')).toBeInTheDocument();
+      expect(screen.queryByRole('region', { name: /Turn on AI document extraction/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Check AI availability' })).not.toBeInTheDocument();
+      const fileInput = document.getElementById('document-upload-input') as HTMLInputElement;
+      await userEvent.upload(fileInput, new File(['pdf'], 'synthetic.pdf', { type: 'application/pdf' }));
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Extract data' })).toBeEnabled());
+    });
+
+    it('keeps the card and explains when consent could not be recorded', async () => {
+      vi.mocked(getOrganizationAiStatus).mockResolvedValue(legacyEligible);
+      vi.mocked(acceptLegacyAiConsent).mockRejectedValue(new Error('403'));
+      render(<MemoryRouter><UploadPage /></MemoryRouter>);
+
+      await userEvent.click(await screen.findByRole('checkbox', { name: /I confirm/ }));
+      await userEvent.click(screen.getByRole('button', { name: 'Turn on AI extraction' }));
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('AI extraction could not be turned on. Nothing was sent to the AI provider.');
+      expect(screen.getByRole('region', { name: /Turn on AI document extraction/ })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Extract data' })).toBeDisabled();
+    });
+
+    it('is not offered to platform administrators', async () => {
+      localStorage.setItem('currentUser', JSON.stringify({
+        email: 'platform@example.com', role: 'ADMIN', platformRole: 'ADMIN', accountType: 'CUSTOMER', organizationId: 'org-1',
+      }));
+      vi.mocked(getOrganizationAiStatus).mockResolvedValue(legacyEligible);
+      render(<MemoryRouter><UploadPage /></MemoryRouter>);
+
+      expect(await screen.findByRole('status', { name: /AI document extraction is not enabled/ })).toBeInTheDocument();
+      expect(screen.queryByRole('region', { name: /Turn on AI document extraction/ })).not.toBeInTheDocument();
+    });
+
+    it('is not offered when the backend does not report eligibility', async () => {
+      vi.mocked(getOrganizationAiStatus).mockResolvedValue({ ...legacyEligible, legacyConsentAvailable: false });
+      render(<MemoryRouter><UploadPage /></MemoryRouter>);
+
+      expect(await screen.findByRole('status', { name: /AI document extraction is not enabled/ })).toBeInTheDocument();
+      expect(screen.queryByRole('region', { name: /Turn on AI document extraction/ })).not.toBeInTheDocument();
+    });
+
+    it('is not offered to a pilot reviewer', async () => {
+      localStorage.setItem('currentUser', JSON.stringify({
+        email: 'reviewer@example.com', role: 'USER', accountType: 'PILOT_REVIEWER', organizationId: 'org-1',
+      }));
+      vi.mocked(getOrganizationAiStatus).mockResolvedValue(legacyEligible);
+      render(<MemoryRouter><UploadPage /></MemoryRouter>);
+
+      await waitFor(() => expect(screen.queryByRole('region', { name: /Turn on AI document extraction/ })).not.toBeInTheDocument());
+      expect(acceptLegacyAiConsent).not.toHaveBeenCalled();
+    });
   });
 
   describe('Check AI availability', () => {
