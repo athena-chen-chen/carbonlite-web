@@ -1408,7 +1408,11 @@ export function UploadPage() {
           >
             <strong id="document-ai-availability-title">{extractionDisabledReason}</strong>
             {extractionDisabledDetail ? <span>{extractionDisabledDetail}</span> : null}
-            <span>Manual entry and spreadsheet import remain available.</span>
+            <span>
+              {canUploadData
+                ? 'You can still upload documents without AI extraction, and manual entry and spreadsheet import remain available.'
+                : 'Manual entry and spreadsheet import remain available.'}
+            </span>
             {currentAiCheck?.checkedAt && !checkingAiAvailability ? (
               <span>
                 {`Checked at ${currentAiCheck.checkedAt.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}. ${

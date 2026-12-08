@@ -534,7 +534,9 @@ describe('UploadPage sample workflow', () => {
     expect(await screen.findByText(
       'AI document extraction is not enabled for this organization.',
     )).toBeInTheDocument();
-    expect(screen.getByText('Manual entry and spreadsheet import remain available.')).toBeInTheDocument();
+    expect(screen.getByText(
+      'You can still upload documents without AI extraction, and manual entry and spreadsheet import remain available.',
+    )).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Extract data' })).toBeDisabled();
     expect(screen.getByRole('tab', { name: /import spreadsheet/i })).toBeEnabled();
     expect(screen.getByRole('tab', { name: /manual entry/i })).toBeEnabled();
@@ -640,6 +642,47 @@ describe('UploadPage sample workflow', () => {
 
       await waitFor(() => expect(screen.queryByRole('region', { name: /Turn on AI document extraction/ })).not.toBeInTheDocument());
       expect(acceptLegacyAiConsent).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('AI-unavailable notice and ordinary document upload', () => {
+    const notConfigured = {
+      enabled: false, status: 'NOT_CONFIGURED', provider: 'OPENAI', processingScope: 'DOCUMENT_EXTRACTION',
+      effectiveAt: null, expiresAt: null, withdrawnAt: null,
+    } as const;
+    const uploadStillAvailable =
+      'You can still upload documents without AI extraction, and manual entry and spreadsheet import remain available.';
+
+    it('tells a platform administrator in a workspace without AI that document upload still works', async () => {
+      localStorage.setItem('currentUser', JSON.stringify({
+        email: 'platform@example.com', role: 'ADMIN', platformRole: 'ADMIN', accountType: null, organizationId: 'org-1',
+      }));
+      vi.mocked(getOrganizationAiStatus).mockResolvedValue(notConfigured);
+      render(<MemoryRouter><UploadPage /></MemoryRouter>);
+
+      const notice = await screen.findByRole('status', { name: /AI document extraction is not enabled/ });
+      expect(within(notice).getByText(uploadStillAvailable)).toBeInTheDocument();
+      expect(within(notice).getByText(/Platform administrators can review it under Admin/)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Extract data' })).toBeDisabled();
+
+      const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+      fireEvent.change(input, {
+        target: { files: [new File(['synthetic'], 'synthetic-bill.pdf', { type: 'application/pdf' })] },
+      });
+      expect(await screen.findByRole('button', { name: 'Upload document' })).toBeEnabled();
+      expect(screen.getByRole('button', { name: 'Extract data' })).toBeDisabled();
+    });
+
+    it('does not promise document upload to a read-only account', async () => {
+      localStorage.setItem('currentUser', JSON.stringify({
+        email: 'viewer@example.com', role: 'VIEWER', accountType: 'CUSTOMER', organizationId: 'org-1',
+      }));
+      vi.mocked(getOrganizationAiStatus).mockResolvedValue(notConfigured);
+      render(<MemoryRouter><UploadPage /></MemoryRouter>);
+
+      const notice = await screen.findByRole('status', { name: /AI document extraction is not enabled/ });
+      expect(within(notice).queryByText(uploadStillAvailable)).not.toBeInTheDocument();
+      expect(within(notice).getByText('Manual entry and spreadsheet import remain available.')).toBeInTheDocument();
     });
   });
 
