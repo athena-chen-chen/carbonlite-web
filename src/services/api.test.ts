@@ -357,6 +357,90 @@ describe('apiFetch authenticated requests', () => {
     });
   });
 
+  it.each([
+    [
+      429,
+      {
+        statusCode: 429,
+        code: 'AI_EXTRACTION_DAILY_QUOTA_EXCEEDED',
+        message: 'Your organization has reached its daily AI extraction limit.',
+        limit: 5,
+        remaining: 0,
+        resetAt: '2026-12-09T00:00:00.000Z',
+      },
+      'Your organization has reached its daily AI extraction limit.',
+    ],
+    [
+      429,
+      {
+        statusCode: 429,
+        code: 'AI_EXTRACTION_PERIOD_QUOTA_EXCEEDED',
+        message: 'Your organization has reached its AI extraction limit for this quota period.',
+        limit: 20,
+        remaining: 0,
+      },
+      'Your organization has reached its AI extraction limit for this quota period.',
+    ],
+    [
+      409,
+      { statusCode: 409, message: 'Organization name is ambiguous. Use an email lookup.', error: 'Conflict' },
+      'Organization name is ambiguous. Use an email lookup.',
+    ],
+  ])('does not report an HTTP %s response as a connection failure', async (status, body, expected) => {
+    const { apiFetch } = await loadApiFetch();
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify(body), { status }),
+    );
+
+    const request = apiFetch('/document-extraction/doc-1/extract');
+
+    await expect(request).rejects.toMatchObject({
+      name: 'ApiError',
+      status,
+      code: 'HTTP_ERROR',
+      message: expected,
+      data: body,
+    });
+    await expect(request).rejects.not.toThrow('could not connect');
+  });
+
+  it('keeps the quota message through the shared error normalization used by the upload page', async () => {
+    const { apiFetch } = await loadApiFetch();
+    const { getUserFriendlyErrorMessage } = await import('../utils/userFriendlyErrors');
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          statusCode: 429,
+          code: 'AI_EXTRACTION_DAILY_QUOTA_EXCEEDED',
+          message: 'Your organization has reached its daily AI extraction limit.',
+          limit: 5,
+          remaining: 0,
+        }),
+        { status: 429 },
+      ),
+    );
+
+    const error = await apiFetch('/document-extraction/doc-1/extract').catch((caught: unknown) => caught);
+
+    expect(getUserFriendlyErrorMessage(error, 'dataExtraction')).toBe(
+      'Your organization has reached its daily AI extraction limit.',
+    );
+    expect(getUserFriendlyErrorMessage(error, 'unknown')).not.toMatch(/could not connect/i);
+  });
+
+  it('does not expose unsafe backend details from an unclassified HTTP status', async () => {
+    const { apiFetch } = await loadApiFetch();
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ statusCode: 409, message: 'Unique constraint failed on prisma table' }), { status: 409 }),
+    );
+
+    await expect(apiFetch('/documents')).rejects.toMatchObject({
+      status: 409,
+      code: 'HTTP_ERROR',
+      message: 'The request could not be completed. Please review the information and try again.',
+    });
+  });
+
   it('maps failed network requests to the shared connection message', async () => {
     const { apiFetch } = await loadApiFetch();
     vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('ECONNREFUSED localhost:3333'));

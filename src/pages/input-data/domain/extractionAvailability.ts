@@ -78,6 +78,12 @@ export function getExtractionIssue(error: unknown) {
   if (response?.code === 'EXTRACTION_ALREADY_RUNNING') {
     return { message: 'Extraction is already running for this document. Wait for it to finish.' };
   }
+  if (response?.code === 'AI_EXTRACTION_DAILY_QUOTA_EXCEEDED') {
+    return { message: 'Your organization has reached its daily AI extraction limit. Try again after the daily limit resets, or ask your workspace administrator.' };
+  }
+  if (response?.code === 'AI_EXTRACTION_PERIOD_QUOTA_EXCEEDED') {
+    return { message: 'Your organization has reached its AI extraction limit for the current quota period. Ask your workspace administrator.' };
+  }
   if (error.status === 429) {
     return { message: 'A document usage or processing limit was reached. Wait and try again or ask your workspace administrator.' };
   }

@@ -4,7 +4,10 @@ import { getAiUnavailableDetail, getAiUnavailableMessage, getExtractionIssue } f
 
 describe('document extraction feedback', () => {
   it.each([
-    [429, 'REQUEST_FAILED', 'EXTRACTION_CONCURRENCY_EXCEEDED', '', 'usage or processing limit'],
+    [429, 'HTTP_ERROR', 'EXTRACTION_CONCURRENCY_EXCEEDED', '', 'usage or processing limit'],
+    [429, 'HTTP_ERROR', undefined, '', 'usage or processing limit'],
+    [429, 'HTTP_ERROR', 'AI_EXTRACTION_DAILY_QUOTA_EXCEEDED', '', 'daily AI extraction limit'],
+    [429, 'HTTP_ERROR', 'AI_EXTRACTION_PERIOD_QUOTA_EXCEEDED', '', 'limit for the current quota period'],
     [400, 'BAD_REQUEST', undefined, 'Unsupported file type.', 'format is not supported'],
     [503, 'EXTRACTION_FAILED', 'AI_PROVIDER_NOT_CONFIGURED', '', 'provider is unavailable'],
     [503, 'EXTRACTION_FAILED', 'EXTRACTION_OUTCOME_UNCERTAIN', '', 'outcome could not be confirmed'],
@@ -16,6 +19,18 @@ describe('document extraction feedback', () => {
     expect(issue.message).toContain(expected);
     expect(issue.message).not.toContain('sensitive');
     expect(issue.message).not.toContain('No document was sent');
+  });
+
+  it('distinguishes the daily and period AI quota by backend code', () => {
+    const daily = getExtractionIssue(new ApiError(429, 'unused', { code: 'AI_EXTRACTION_DAILY_QUOTA_EXCEEDED' }, 'HTTP_ERROR'));
+    const period = getExtractionIssue(new ApiError(429, 'unused', { code: 'AI_EXTRACTION_PERIOD_QUOTA_EXCEEDED' }, 'HTTP_ERROR'));
+    expect(daily.message).toContain('daily');
+    expect(daily.message).not.toContain('quota period');
+    expect(period.message).toContain('quota period');
+    expect(period.message).not.toContain('daily');
+    for (const issue of [daily, period]) {
+      expect(issue.message).not.toMatch(/connect|connection/i);
+    }
   });
 
   it('recognizes the Production backend AI denial (403 with message and no code)', () => {
