@@ -24,6 +24,7 @@ export type ApiErrorCode =
   | 'FORBIDDEN'
   | 'NOT_FOUND'
   | 'SERVER_ERROR'
+  | 'HTTP_ERROR'
   | 'REQUEST_FAILED';
 
 function parseApiErrorBody(text: string) {
@@ -105,7 +106,9 @@ function getApiErrorCode(
   if (status === 404) return 'NOT_FOUND';
   if (status >= 500) return 'SERVER_ERROR';
 
-  return 'REQUEST_FAILED';
+  // The server answered (for example 409, 413, 422 or 429), so this is not a
+  // connection failure. REQUEST_FAILED is reserved for requests that got no response.
+  return 'HTTP_ERROR';
 }
 
 function getFriendlyApiErrorMessage(code: ApiErrorCode, backendMessage = '') {
@@ -127,6 +130,7 @@ function getFriendlyApiErrorMessage(code: ApiErrorCode, backendMessage = '') {
     case 'MISSING_ACTIVITY_TYPE':
       return 'Activity type is required.';
     case 'BAD_REQUEST':
+    case 'HTTP_ERROR':
       return getSafeBadRequestMessage(backendMessage);
     case 'UNAUTHORIZED':
       return 'Your session has expired. Please sign in again.';
