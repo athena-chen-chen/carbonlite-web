@@ -20,13 +20,14 @@ test('@smoke legacy organization turns AI on once, then uploads and extracts dir
   await page.getByRole('tab', { name: /upload documents/i }).click();
   const card = page.getByRole('region', { name: /Turn on AI document extraction for/ });
   await expect(card).toBeVisible();
-  await expect(card).toContainText('Upload only synthetic or test documents');
+  await expect(card).toContainText('Synthetic or test documents only.');
+  await expect(card).toContainText('Every attempt counts, including attempts that fail and retries of the same document.');
   await expect(page.getByRole('button', { name: 'Check AI availability' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Extract data' })).toBeDisabled();
 
   const turnOn = card.getByRole('button', { name: 'Turn on AI extraction' });
   await expect(turnOn).toBeDisabled();
-  await card.getByRole('checkbox', { name: /I confirm I am allowed to turn this on/ }).check();
+  await card.getByRole('checkbox', { name: /I am allowed to turn this on/ }).check();
   await turnOn.click();
 
   await expect(page.getByText('AI document extraction is now on for this organization. Upload synthetic or test documents only.')).toBeVisible();
