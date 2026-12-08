@@ -32,6 +32,7 @@ import {
 import {
   getCurrentUser,
   getOrganizationId,
+  getOrganizationName,
   getToken,
 } from '../services/auth';
 import { track } from '../services/analytics.service';
@@ -50,8 +51,9 @@ import {
   REPORTS_ROUTE,
 } from '../constants/routes';
 import { queryClient } from '../queryClient';
-import { getOrganizationAiStatus, type OrganizationAiStatus } from '../services/aiAuthorization';
+import { acceptLegacyAiConsent, getOrganizationAiStatus, type OrganizationAiStatus } from '../services/aiAuthorization';
 import { getAiUnavailableDetail, getAiUnavailableMessage, getExtractionIssue } from './input-data/domain/extractionAvailability';
+import { LegacyAiConsentCard } from './input-data/components/LegacyAiConsentCard';
 import {
   readOnlyNoticeStyle,
   sampleBannerStyle,
@@ -299,9 +301,17 @@ export function UploadPage() {
   const currentAiAvailability = aiAvailability?.organizationId === organizationId ? aiAvailability : null;
   const aiStatus = currentAiAvailability?.status;
   const automaticDocumentExtractionEnabled = aiStatus?.enabled === true;
-  const extractionDisabledReason = currentAiAvailability
-    ? getAiUnavailableMessage(currentAiAvailability.status)
-    : 'Checking organization AI authorization…';
+  // Organizations that existed before the AI authorization policy can turn AI on themselves
+  // with a one-time consent. Platform administrators manage authorizations elsewhere.
+  const legacyAiConsentOffered = !automaticDocumentExtractionEnabled &&
+    aiStatus?.legacyConsentAvailable === true &&
+    canUploadFiles(currentUser) &&
+    !isPlatformAdmin(currentUser);
+  const extractionDisabledReason = legacyAiConsentOffered
+    ? 'Turn on AI document extraction above to extract data.'
+    : currentAiAvailability
+      ? getAiUnavailableMessage(currentAiAvailability.status)
+      : 'Checking organization AI authorization…';
   const extractionDisabledDetail = currentAiAvailability
     ? getAiUnavailableDetail(currentAiAvailability.status, { platformAdmin: isPlatformAdmin(currentUser) })
     : null;
@@ -750,6 +760,18 @@ export function UploadPage() {
       setError(null);
       setSuccessMessage('AI document extraction is now available for this organization.');
     }
+  }
+
+  async function acceptLegacyConsentNow() {
+    if (!organizationId) return false;
+    const status = await acceptLegacyAiConsent().catch(() => null);
+    if (getOrganizationId(getCurrentUser()) !== organizationId) return false;
+    if (!status) return false;
+    setAiAvailability({ organizationId, status });
+    if (status.enabled !== true) return false;
+    setError(null);
+    setSuccessMessage('AI document extraction is now on for this organization. Upload synthetic or test documents only.');
+    return true;
   }
 
   async function verifyExtractionAvailability() {
@@ -1371,7 +1393,13 @@ export function UploadPage() {
 
       {!pilotReviewerReadOnly && activeInputMethod === 'documents' ? (
       <>
-        {!automaticDocumentExtractionEnabled ? (
+        {legacyAiConsentOffered ? (
+          <LegacyAiConsentCard
+            organizationName={getOrganizationName(currentUser)}
+            disabled={isProcessing}
+            onAccept={acceptLegacyConsentNow}
+          />
+        ) : !automaticDocumentExtractionEnabled ? (
           <div
             id="document-ai-availability"
             style={{ ...dataHandlingNoticeStyle, ...errorStyle, marginBottom: 20 }}

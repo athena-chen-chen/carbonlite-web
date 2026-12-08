@@ -57,6 +57,12 @@ export type CustomerPreflightResponse = {
       effectiveAt: string | null;
       expiresAt: string | null;
       withdrawnAt: string | null;
+      basis?: 'CUSTOMER_AUTHORIZATION' | 'LEGACY_SELF_SERVICE' | null;
+    } | null;
+    legacyAiEntitlement?: {
+      policyVersion: string;
+      cutoffAt: string;
+      revokedAt: string | null;
     } | null;
   } | null;
 };

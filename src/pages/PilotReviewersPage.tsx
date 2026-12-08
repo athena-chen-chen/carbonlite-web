@@ -1027,6 +1027,8 @@ export default function PilotReviewersPage() {
               <ResultItem label="Effective at" value={preflightResult.organization.aiAuthorization?.effectiveAt ?? 'Not available'} />
               <ResultItem label="Expires at" value={preflightResult.organization.aiAuthorization?.expiresAt ?? 'Not set'} />
               <ResultItem label="Withdrawn at" value={preflightResult.organization.aiAuthorization?.withdrawnAt ?? 'Not withdrawn'} />
+              <ResultItem label="Basis" value={formatAiAuthorizationBasis(preflightResult.organization.aiAuthorization?.basis)} />
+              <ResultItem label="Legacy AI entitlement" value={formatLegacyAiEntitlement(preflightResult.organization.legacyAiEntitlement)} />
             </div>
             <div style={fieldGridStyle}>
               <label style={labelStyle}>
@@ -1454,6 +1456,19 @@ const QUOTA_FIELDS: ReadonlyArray<[
   ['maxConcurrentExtractions', 'Extraction concurrency'],
   ['maxImportRows', 'Maximum spreadsheet rows'],
 ];
+
+function formatAiAuthorizationBasis(basis: string | null | undefined) {
+  if (basis === 'LEGACY_SELF_SERVICE') return 'Legacy self-service consent';
+  if (basis === 'CUSTOMER_AUTHORIZATION') return 'Customer authorization';
+  return 'Not available';
+}
+
+function formatLegacyAiEntitlement(
+  entitlement: { revokedAt: string | null } | null | undefined,
+) {
+  if (!entitlement) return 'None';
+  return entitlement.revokedAt ? `Revoked ${entitlement.revokedAt}` : 'Active';
+}
 
 function getProvisioningBlockers(result: CustomerPreflightResponse | null) {
   if (!result) return ['Run preflight before provisioning.'];

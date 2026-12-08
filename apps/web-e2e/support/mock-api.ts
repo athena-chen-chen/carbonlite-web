@@ -96,6 +96,8 @@ export type CarbonLiteApiState = {
   aiStatus: TestAiStatus;
   aiStatusQueue: TestAiStatus[];
   aiStatusRequests: number;
+  // POST /ai-authorization/legacy-consent calls; a call enables AI with the legacy basis.
+  legacyConsentRequests: number;
   releaseExtraction: () => void;
   extractionResponseGate: Promise<void>;
 };
@@ -108,6 +110,8 @@ export type TestAiStatus = {
   effectiveAt: string | null;
   expiresAt: string | null;
   withdrawnAt: string | null;
+  basis?: 'CUSTOMER_AUTHORIZATION' | 'LEGACY_SELF_SERVICE' | null;
+  legacyConsentAvailable?: boolean;
 };
 
 export const AI_STATUS_ENABLED: TestAiStatus = {
@@ -156,6 +160,7 @@ export function createCarbonLiteApiState(): CarbonLiteApiState {
     aiStatus: AI_STATUS_ENABLED,
     aiStatusQueue: [],
     aiStatusRequests: 0,
+    legacyConsentRequests: 0,
     releaseExtraction,
     extractionResponseGate,
   };
@@ -185,6 +190,24 @@ export async function installCarbonLiteApiMock(
       const workflowNames = new Set(['DOCUMENT_UPLOADED', 'ACTIVITY_RECORD_IMPORTED', 'REPORT_GENERATED', 'REPORT_EXPORTED_PDF', 'REPORT_EXPORTED_CSV']);
       const items = state.workflowEvents.filter((event) => event.organizationId === 'organization-1' && (path !== '/activity-events/workflow' || workflowNames.has(event.eventName))).sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
       await fulfillJson(route, paginated(items));
+      return;
+    }
+
+    if (method === 'POST' && path === '/ai-authorization/legacy-consent') {
+      state.legacyConsentRequests += 1;
+      if (!state.aiStatus.legacyConsentAvailable) {
+        await fulfillJson(route, { message: 'AI document extraction consent is not available for this organization.' }, 403);
+        return;
+      }
+      state.aiStatus = {
+        ...state.aiStatus,
+        enabled: true,
+        status: 'ENABLED',
+        basis: 'LEGACY_SELF_SERVICE',
+        effectiveAt: new Date().toISOString(),
+        legacyConsentAvailable: false,
+      };
+      await fulfillJson(route, state.aiStatus);
       return;
     }
 
