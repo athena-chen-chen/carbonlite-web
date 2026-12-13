@@ -1,8 +1,409 @@
 {
+  "trailingSlash": false,
+  "headers": [
+    {
+      "source": "/login",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
+        }
+      ]
+    },
+    {
+      "source": "/register",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
+        }
+      ]
+    },
+    {
+      "source": "/forgot-password",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
+        }
+      ]
+    },
+    {
+      "source": "/set-password",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
+        }
+      ]
+    },
+    {
+      "source": "/paid-pilot-scope",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
+        }
+      ]
+    },
+    {
+      "source": "/methodology/:slug",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
+        }
+      ]
+    },
+    {
+      "source": "/input-data",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
+        }
+      ]
+    },
+    {
+      "source": "/input-review",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
+        }
+      ]
+    },
+    {
+      "source": "/upload",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
+        }
+      ]
+    },
+    {
+      "source": "/data-records",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
+        }
+      ]
+    },
+    {
+      "source": "/data-collection-guide",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
+        }
+      ]
+    },
+    {
+      "source": "/activity-data",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
+        }
+      ]
+    },
+    {
+      "source": "/activity-records",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
+        }
+      ]
+    },
+    {
+      "source": "/conversion-factors",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
+        }
+      ]
+    },
+    {
+      "source": "/metrics-summary",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
+        }
+      ]
+    },
+    {
+      "source": "/calculation-review",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
+        }
+      ]
+    },
+    {
+      "source": "/organization-profile",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
+        }
+      ]
+    },
+    {
+      "source": "/reports",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
+        }
+      ]
+    },
+    {
+      "source": "/admin/pilot-reviewers",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
+        }
+      ]
+    },
+    {
+      "source": "/pilot-review-instructions",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
+        }
+      ]
+    },
+    {
+      "source": "/feedback",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
+        }
+      ]
+    },
+    {
+      "source": "/audit-log",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
+        }
+      ]
+    },
+    {
+      "source": "/activity",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
+        }
+      ]
+    },
+    {
+      "source": "/factor-sources",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
+        }
+      ]
+    },
+    {
+      "source": "/factor-details/:factorVersionId",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
+        }
+      ]
+    },
+    {
+      "source": "/factors/:factorVersionId",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
+        }
+      ]
+    },
+    {
+      "source": "/user-activity",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
+        }
+      ]
+    },
+    {
+      "source": "/reporting",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
+        }
+      ]
+    },
+    {
+      "source": "/app-shell.html",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
+        }
+      ]
+    },
+    {
+      "source": "/404.html",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
+        }
+      ]
+    }
+  ],
   "rewrites": [
     {
-      "source": "/((?!api/.*|sitemap\\.xml|robots\\.txt|favicon\\.ico|brand\\.svg|demo/.*|assets/.*).*)",
-      "destination": "/index.html"
+      "source": "/calculator",
+      "destination": "/calculator.html"
+    },
+    {
+      "source": "/pilot",
+      "destination": "/pilot.html"
+    },
+    {
+      "source": "/about",
+      "destination": "/about.html"
+    },
+    {
+      "source": "/privacy",
+      "destination": "/privacy.html"
+    },
+    {
+      "source": "/terms",
+      "destination": "/terms.html"
+    },
+    {
+      "source": "/login",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/register",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/forgot-password",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/set-password",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/paid-pilot-scope",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/methodology/:slug",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/input-data",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/input-review",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/upload",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/data-records",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/data-collection-guide",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/activity-data",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/activity-records",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/conversion-factors",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/metrics-summary",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/calculation-review",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/organization-profile",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/reports",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/admin/pilot-reviewers",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/pilot-review-instructions",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/feedback",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/audit-log",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/activity",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/factor-sources",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/factor-details/:factorVersionId",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/factors/:factorVersionId",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/user-activity",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/reporting",
+      "destination": "/app-shell.html"
     }
   ]
 }
