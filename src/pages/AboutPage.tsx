@@ -65,7 +65,7 @@ export default function AboutPage() {
               About CarbonLite
             </h1>
             <p className="mt-6 max-w-3xl text-lg leading-8 text-slate-600 sm:text-xl">
-              A lightweight carbon reporting workflow tool built to help Canadian
+              Lightweight carbon accounting software built to help Canadian
               SMEs and sustainability consultants reduce manual reporting work.
             </p>
           </div>
@@ -223,6 +223,12 @@ export default function AboutPage() {
         <div className="mx-auto flex max-w-5xl flex-col gap-4 px-5 py-7 text-sm text-slate-500 sm:flex-row sm:items-center sm:justify-between sm:px-8">
           <span>© {new Date().getFullYear()} KACH CANADA LTD.</span>
           <nav className="flex flex-wrap gap-x-5 gap-y-2" aria-label="Company">
+            <Link to="/calculator" className="font-semibold text-slate-700 hover:text-emerald-700">
+              Free Carbon Calculator
+            </Link>
+            <Link to="/pilot" className="font-semibold text-slate-700 hover:text-emerald-700">
+              Request a Demo
+            </Link>
             <Link to="/about" className="font-semibold text-slate-700 hover:text-emerald-700">
               About CarbonLite
             </Link>

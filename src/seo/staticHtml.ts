@@ -1,4 +1,5 @@
 import { DEFAULT_DESCRIPTION, INDEXABLE_ROUTES, canonicalUrlFor } from './routeMetadata';
+import { STRUCTURED_DATA_ELEMENT_ID, structuredDataJson } from './structuredData';
 
 /**
  * Build-time HTML variants (D9-B). The SPA still renders every route on the
@@ -43,8 +44,8 @@ function setMetaContent(html: string, attribute: 'name' | 'property', key: strin
 type HeadValues = { title: string; description: string; robots: string; canonical: string | null };
 
 function applyHead(html: string, { title, description, robots, canonical }: HeadValues): string {
-  if (/rel="canonical"|property="og:url"/.test(html)) {
-    throw new Error('staticHtml: index.html must not contain a shared canonical or og:url');
+  if (/rel="canonical"|property="og:url"|application\/ld\+json/.test(html)) {
+    throw new Error('staticHtml: index.html must not contain a shared canonical, og:url or structured data');
   }
   let out = replaceOnce(html, /<title>[^<]*<\/title>/, `<title>${escapeHtmlAttribute(title)}</title>`, '<title>');
   out = setMetaContent(out, 'name', 'description', description);
@@ -70,12 +71,20 @@ function applyHead(html: string, { title, description, robots, canonical }: Head
 export function renderIndexableHtml(indexHtml: string, path: string): string {
   const metadata = INDEXABLE_ROUTES[path];
   if (!metadata) throw new Error(`staticHtml: ${path} is not an indexable route`);
-  return applyHead(indexHtml, {
+  const html = applyHead(indexHtml, {
     title: metadata.title,
     description: metadata.description ?? DEFAULT_DESCRIPTION,
     robots: 'index, follow',
     canonical: canonicalUrlFor(path),
   });
+  const json = structuredDataJson(path);
+  if (!json) return html;
+  return replaceOnce(
+    html,
+    /<\/head>/,
+    `  <script type="application/ld+json" id="${STRUCTURED_DATA_ELEMENT_ID}">${json}</script>\n  </head>`,
+    '</head>',
+  );
 }
 
 /** Raw HTML for authentication, application and unknown routes. */

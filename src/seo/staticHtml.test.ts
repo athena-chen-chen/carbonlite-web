@@ -26,7 +26,7 @@ function parseHead(html: string) {
     ogDescription: meta('property="og:description"'),
     twitterTitle: meta('name="twitter:title"'),
     twitterDescription: meta('name="twitter:description"'),
-    scripts: Array.from(doc.querySelectorAll('script')).map((s) => s.getAttribute('src')),
+    scripts: Array.from(doc.querySelectorAll('script[src]')).map((s) => s.getAttribute('src')),
     root: doc.getElementById('root'),
   };
 }
@@ -75,6 +75,7 @@ describe('D9-B static HTML for crawlers that do not run JavaScript', () => {
         .replace(/<title>[^<]*<\/title>/, '')
         .replace(/<meta\s+(name|property)="(description|robots|og:title|og:description|og:url|twitter:title|twitter:description)"\s+content="[^"]*"\s*\/>/g, '')
         .replace(/<link rel="canonical"[^>]*\/>/, '')
+        .replace(/<script type="application\/ld\+json"[^>]*>[^<]*<\/script>/, '')
         .replace(/\s+/g, '');
     for (const html of Object.values(renderStaticHtmlFiles(indexHtml))) expect(strip(html)).toBe(strip(indexHtml));
   });
