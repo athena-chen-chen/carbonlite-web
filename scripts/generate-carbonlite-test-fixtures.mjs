@@ -5,7 +5,9 @@ import { jsPDF } from 'jspdf';
 import * as XLSX from 'xlsx';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const outputDir = path.join(root, 'public', 'test-fixtures', 'canadian-utility-bills');
+// QA fixtures are test-only: keep them outside public/ so they are never part of the
+// production build or publicly served (D9-B follow-up).
+const outputDir = path.join(root, 'test-fixtures', 'canadian-utility-bills');
 
 const files = [];
 
