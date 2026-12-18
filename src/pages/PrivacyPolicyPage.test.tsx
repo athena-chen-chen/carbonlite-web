@@ -36,7 +36,9 @@ describe('PrivacyPolicyPage', () => {
     expect(document.title).toBe('Privacy Policy | CarbonLite');
     expect(
       document.querySelector<HTMLMetaElement>('meta[name="description"]')?.content,
-    ).toBe('Privacy Policy for CarbonLite');
+    ).toBe(
+      'How CarbonLite collects, uses, shares and retains information, including uploaded documents, activity data, analytics and feedback, during its pilot stage.',
+    );
     expect(
       document.querySelector<HTMLLinkElement>('link[rel="canonical"]')?.href,
     ).toBe('https://www.carbonliteapp.ca/privacy');

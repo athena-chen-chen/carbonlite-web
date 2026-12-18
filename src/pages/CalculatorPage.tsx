@@ -90,7 +90,7 @@ export default function CalculatorPage() {
           <p className="mt-2 text-xs leading-5 text-slate-500">Emission factor sources: <a className="underline decoration-emerald-600 underline-offset-4" style={{ textDecoration: 'underline' }} target="_blank" rel="noreferrer" href={SOURCES.eccc}>ECCC Emission Factors and Reference Values, v4.0 (September 2026)</a>; <a className="underline decoration-emerald-600 underline-offset-4" style={{ textDecoration: 'underline' }} target="_blank" rel="noreferrer" href={SOURCES.vehicles}>Québec GHG Quantification Guide, February 2025</a>; <a className="underline decoration-emerald-600 underline-offset-4" style={{ textDecoration: 'underline' }} target="_blank" rel="noreferrer" href={SOURCES.gwp}>100-year IPCC AR5 GWP</a>. Factor bundle {FACTOR_VERSION} · checked {FACTOR_VERIFIED_ON}.</p>
         </aside>
       </main>
-      <footer className="mx-auto flex max-w-6xl flex-wrap gap-5 px-5 pb-8 text-sm text-slate-500"><span>CarbonLite · A practical first step.</span><Link to="/privacy" className="underline">Privacy</Link><Link to="/terms" className="underline">Terms</Link></footer>
+      <footer className="mx-auto flex max-w-6xl flex-wrap gap-5 px-5 pb-8 text-sm text-slate-500"><span>CarbonLite · A practical first step.</span><Link to="/about" className="underline">About CarbonLite</Link><Link to="/privacy" className="underline">Privacy</Link><Link to="/terms" className="underline">Terms</Link></footer>
     </div>
   );
 }

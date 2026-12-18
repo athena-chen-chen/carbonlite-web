@@ -37,12 +37,12 @@ describe('AboutPage', () => {
     const { unmount } = renderAboutPage();
 
     expect(document.title).toBe(
-      'About CarbonLite | Carbon Accounting Software for SMEs',
+      'About CarbonLite | Canadian-Built Carbon Accounting Software',
     );
     expect(
       document.querySelector<HTMLMetaElement>('meta[name="description"]')?.content,
     ).toBe(
-      'CarbonLite is Canadian-built carbon accounting software that helps SMEs and sustainability consultants prepare traceable, review-ready emissions data.',
+      'CarbonLite is Canadian-built carbon accounting software helping small businesses and sustainability consultants prepare traceable, review-ready emissions data.',
     );
     expect(
       document.querySelector<HTMLLinkElement>('link[rel="canonical"]')?.href,

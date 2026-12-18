@@ -1,5 +1,13 @@
 export const SITE_ORIGIN = 'https://www.carbonliteapp.ca';
 
+/** Shared social-sharing image. Standalone D9 release keeps the current Production image (Founder decision 2026-12-18); the D9-C image ships with D8. index.html must use the same values (tested). */
+export const SOCIAL_IMAGE = {
+  url: `${SITE_ORIGIN}/og-image.png`,
+  width: 1200,
+  height: 630,
+  alt: 'CarbonLite - emissions data readiness workflow for SMEs',
+} as const;
+
 export type RouteMetadata = {
   title: string;
   description?: string;
@@ -34,14 +42,15 @@ export const INDEXABLE_ROUTES: Record<string, RouteMetadata> = {
     indexable: true,
   },
   '/about': {
-    title: 'About CarbonLite | Carbon Accounting Software for SMEs',
+    title: 'About CarbonLite | Canadian-Built Carbon Accounting Software',
     description:
-      'CarbonLite is Canadian-built carbon accounting software that helps SMEs and sustainability consultants prepare traceable, review-ready emissions data.',
+      'CarbonLite is Canadian-built carbon accounting software helping small businesses and sustainability consultants prepare traceable, review-ready emissions data.',
     indexable: true,
   },
   '/privacy': {
     title: 'Privacy Policy | CarbonLite',
-    description: 'Privacy Policy for CarbonLite',
+    description:
+      'How CarbonLite collects, uses, shares and retains information, including uploaded documents, activity data, analytics and feedback, during its pilot stage.',
     indexable: true,
   },
   '/terms': {

@@ -1,8 +1,31 @@
-import { defineConfig } from 'vite';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+import { renderStaticHtmlFiles } from './src/seo/staticHtml';
+
+/**
+ * D9-B: after the production build writes index.html, emit per-route HTML
+ * with route-specific head metadata, plus the noindex app shell and 404 page
+ * used by vercel.json. Build-only; the dev server is unchanged.
+ */
+function seoStaticHtml(): Plugin {
+  return {
+    name: 'carbonlite-seo-static-html',
+    apply: 'build',
+    writeBundle(options) {
+      const outDir = options.dir;
+      if (!outDir) throw new Error('carbonlite-seo-static-html: missing output directory');
+      const indexHtml = readFileSync(join(outDir, 'index.html'), 'utf8');
+      for (const [file, html] of Object.entries(renderStaticHtmlFiles(indexHtml))) {
+        writeFileSync(join(outDir, file), html);
+      }
+    },
+  };
+}
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), seoStaticHtml()],
   build: {
     rollupOptions: {
       output: {

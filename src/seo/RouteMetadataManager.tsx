@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { DEFAULT_DESCRIPTION, canonicalUrlFor, resolveRouteMetadata } from './routeMetadata';
+import { STRUCTURED_DATA_ELEMENT_ID, structuredDataJson } from './structuredData';
 
 type MetaKey = { attribute: 'name' | 'property'; value: string };
 
@@ -16,6 +17,20 @@ function upsertMeta({ attribute, value }: MetaKey, content: string) {
 
 function removeMeta({ attribute, value }: MetaKey) {
   document.head.querySelectorAll(`meta[${attribute}="${value}"]`).forEach((element) => element.remove());
+}
+
+/** Keeps route JSON-LD in step with client-side navigation (raw HTML carries it for crawlers). */
+function setStructuredData(json: string | null) {
+  const existing = document.getElementById(STRUCTURED_DATA_ELEMENT_ID);
+  if (json === null) {
+    existing?.remove();
+    return;
+  }
+  const script = existing ?? document.createElement('script');
+  script.id = STRUCTURED_DATA_ELEMENT_ID;
+  script.setAttribute('type', 'application/ld+json');
+  script.textContent = json;
+  if (!script.isConnected) document.head.append(script);
 }
 
 function setCanonical(href: string | null) {
@@ -54,6 +69,8 @@ export function RouteMetadataManager() {
     upsertMeta({ attribute: 'property', value: 'og:description' }, description);
     upsertMeta({ attribute: 'name', value: 'twitter:title' }, metadata.title);
     upsertMeta({ attribute: 'name', value: 'twitter:description' }, description);
+
+    setStructuredData(metadata.indexable ? structuredDataJson(pathname) : null);
 
     if (metadata.indexable) {
       const canonicalUrl = canonicalUrlFor(pathname);
