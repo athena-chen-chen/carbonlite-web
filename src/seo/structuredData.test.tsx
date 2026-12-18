@@ -82,7 +82,9 @@ describe('D9-C social-sharing metadata', () => {
     const png = readFileSync(resolve(root, 'public', new URL(SOCIAL_IMAGE.url).pathname.slice(1)));
     expect(png.subarray(1, 4).toString('latin1')).toBe('PNG');
     expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([SOCIAL_IMAGE.width, SOCIAL_IMAGE.height]);
-    expect(png.length).toBeLessThan(200_000);
+    // Standalone D9 keeps the current Production og-image.png (about 669 KB, Founder decision 2026-12-18).
+    // The optimized D9-C image (under 200 KB) ships with D8; restore the 200_000 limit then.
+    expect(png.length).toBeLessThan(700_000);
   });
 
   it('gives each indexable page an og:url equal to its canonical', () => {

@@ -1,11 +1,11 @@
 export const SITE_ORIGIN = 'https://www.carbonliteapp.ca';
 
-/** Shared social-sharing image (D9-C). index.html must use the same values (tested). */
+/** Shared social-sharing image. Standalone D9 release keeps the current Production image (Founder decision 2026-12-18); the D9-C image ships with D8. index.html must use the same values (tested). */
 export const SOCIAL_IMAGE = {
-  url: `${SITE_ORIGIN}/og-carbonlite-1200x630.png`,
+  url: `${SITE_ORIGIN}/og-image.png`,
   width: 1200,
   height: 630,
-  alt: 'CarbonLite AI logo with the text: Carbon accounting software for Canadian SMEs',
+  alt: 'CarbonLite - emissions data readiness workflow for SMEs',
 } as const;
 
 export type RouteMetadata = {
